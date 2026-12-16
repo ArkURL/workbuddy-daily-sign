@@ -30,6 +30,10 @@ import urllib.request
 
 DEFAULT_ENDPOINT = "https://copilot.tencent.com"
 STATUS_PATH = "/v2/billing/meter/checkin-activity-status"
+TRAVEL_STATUS_PATH = "/v2/activity/growth/buddy/travel/status"
+TRAVEL_CLAIM_PATH = "/v2/activity/growth/buddy/travel/claim"
+TRAVEL_CONFIG_PATH = "/v2/activity/growth/buddy/travel/config"
+TRAVEL_DEPART_PATH = "/v2/activity/growth/buddy/travel/depart"
 CLAIM_PATH = "/v2/billing/meter/daily-checkin"
 REFRESH_PATH = "/v2/plugin/auth/token/refresh"
 
@@ -236,9 +240,9 @@ def build_headers(state):
     return headers
 
 
-def _request(url, headers, payload=None):
+def _request(url, headers, payload=None, method="POST"):
     body = None if payload is None else json.dumps(payload).encode("utf-8")
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    request = urllib.request.Request(url, data=body, headers=headers, method=method)
     context = ssl.create_default_context()
     try:
         with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT, context=context) as resp:
@@ -259,11 +263,11 @@ def _request(url, headers, payload=None):
         return CODE_NO_NETWORK, {"error": redact(exc)}
 
 
-def call(state, path, payload=None, attempts=1):
+def call(state, path, payload=None, attempts=1, method="POST"):
     """只对网络错误和 5xx 做退避重试；401/403 交给调用方处理。"""
     last = (CODE_NO_NETWORK, {"error": "unreachable"})
     for index in range(max(1, attempts)):
-        code, body = _request(state["endpoint"] + path, build_headers(state), payload)
+        code, body = _request(state["endpoint"] + path, build_headers(state), payload, method)
         last = (code, body)
         if code == CODE_NO_NETWORK or 500 <= code < 600:
             if index < attempts - 1:
@@ -271,6 +275,11 @@ def call(state, path, payload=None, attempts=1):
                 continue
         return last
     return last
+
+
+def call_get(state, path, attempts=1):
+    """旅行/配置等接口走 GET，签到接口仍走 POST。"""
+    return call(state, path, None, attempts, "GET")
 
 
 def _find_auth(obj):
@@ -593,9 +602,92 @@ def doctor():
 RECOVERABLE = ("AUTH_REJECTED", "AUTH_EXPIRED", "NO_SESSION", "AUTH_ERROR")
 
 
+def run_travel(state):
+    """国内版 Buddy 旅行：先领已到达的礼物，再按每日名额派出；国际版跳过。"""
+    endpoint = state.get("endpoint") or ""
+    domain = state.get("domain") or ""
+    if "workbuddy.ai" in endpoint or "workbuddy.ai" in domain or "codebuddy.ai" in domain:
+        return {"result": "TRAVEL_SKIP", "needs_attention": False,
+                "report": "国际版账号不参与国内版旅行"}
+
+    ensure_fresh(state)
+    code, body = call_get(state, TRAVEL_STATUS_PATH, attempts=2)
+    if code == 401 and state.get("refreshToken"):
+        refresh_state(state)
+        persist_state(state)
+        code, body = call_get(state, TRAVEL_STATUS_PATH, attempts=2)
+    if code == CODE_NO_NETWORK:
+        raise SignError("NETWORK", "旅行状态接口网络不可达，本次跳过")
+    if code in (401, 403):
+        raise auth_failure(code)
+    if not 200 <= code < 300:
+        raise SignError("ERROR", "旅行状态接口返回异常（HTTP %d）" % code)
+
+    data = dig(body, "data") or {}
+    stage = dig(data, "state")
+    if stage not in ("idle", "traveling", "arrived"):
+        return {"result": "TRAVEL_SKIP", "needs_attention": False,
+                "report": "旅行状态无法识别（%s）" % stage}
+    daily_limit = bool(dig(data, "daily_limit_reached"))
+    parts = []
+    gained = 0
+    attention = False
+
+    if stage == "arrived":
+        record_id = dig(data, "record_id")
+        ccode, claim_body = call(state, TRAVEL_CLAIM_PATH, {"record_id": record_id})
+        if ccode == 401 and state.get("refreshToken"):
+            refresh_state(state)
+            persist_state(state)
+            ccode, claim_body = call(state, TRAVEL_CLAIM_PATH, {"record_id": record_id})
+        reward = dig(claim_body, "reward_credit")
+        if 200 <= ccode < 300 and reward is not None:
+            gained += int(reward)
+            parts.append("领旅行礼物 +%s 积分" % fmt_credit(gained))
+            stage = "idle"
+        else:
+            message = dig(claim_body, "msg") or ("HTTP %d" % ccode)
+            parts.append("领旅行礼物失败：%s" % redact(message))
+            attention = True
+
+    if stage == "idle" and not daily_limit:
+        ccode, config = call_get(state, TRAVEL_CONFIG_PATH)
+        locations = dig(config, "locations") or []
+        if locations and isinstance(locations[0], dict):
+            dcode, depart_body = call(state, TRAVEL_DEPART_PATH,
+                                      {"location_id": locations[0].get("id")})
+            message = str(dig(depart_body, "msg") or "")
+            if dcode == 403 and message.strip().lower() == "no active buddy":
+                parts.append("派 Buddy 跳过：尚未领养 Buddy")
+            elif 200 <= dcode < 300:
+                location = dig(depart_body, "location")
+                location = location if isinstance(location, dict) else {}
+                hours = dig(depart_body, "duration_hours") or location.get("duration_hours", "?")
+                parts.append("派 Buddy 去%s（%s 小时后回）" % (location.get("name", "?"), hours))
+            else:
+                parts.append("派 Buddy 失败：%s" % (redact(message) or "HTTP %d" % dcode))
+                attention = True
+        else:
+            parts.append("旅行配置没有可用地点")
+    elif stage == "traveling":
+        location = dig(data, "location")
+        label = location.get("name", "?") if isinstance(location, dict) else "?"
+        parts.append("Buddy 旅行中（%s）" % label)
+    elif daily_limit:
+        parts.append("今日旅行名额已用完")
+
+    return {"result": "TRAVEL", "needs_attention": attention,
+            "report": "；".join(parts) or "旅行无需操作",
+            "credit": gained if gained else None}
+
+
 def run_action(state, action):
     validate_state(state)
-    return run_status(state) if action == "status" else run_auto(state)
+    if action == "status":
+        return run_status(state)
+    if action == "travel":
+        return run_travel(state)
+    return run_auto(state)
 
 
 def run_account(name, state, source, action):
@@ -616,9 +708,9 @@ def main(argv):
     action = argv[1] if len(argv) > 1 else "auto"
     if action == "doctor":
         return doctor()
-    if action not in ("auto", "status"):
+    if action not in ("auto", "status", "travel"):
         print(json.dumps({"result": "USAGE", "needs_attention": True,
-                          "report": "未知子命令：%s（可用 auto / status / doctor）" % action},
+                          "report": "未知子命令：%s（可用 auto / status / travel / doctor）" % action},
                          ensure_ascii=False))
         return 2
 

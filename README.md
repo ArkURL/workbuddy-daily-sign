@@ -19,6 +19,7 @@
 - **全云端** —— 不用开机、不用挂着桌面端、不装本地定时任务
 - **凭据自动续期** —— `refreshToken` 每次轮换，最新的那套存在 Actions Cache
 - **幂等** —— 先查状态再领，重复运行不会多领
+- **Buddy 旅行** —— 国内账号自动领旅行礼物、按每日名额派出；每 4 小时轮询，礼物不会压到第二天
 - **失败会喊你** —— 出错自动开 Issue，恢复后自动关闭
 - **零依赖** —— 纯 Python 标准库，Runner 上什么都不用装
 - **防休眠** —— 每月自动提交一次，避免定时任务被判定不活跃而停用
@@ -69,7 +70,7 @@ python3 tools/extract_local.py --set-secret
 | 时间（北京时间） | 做什么 |
 |---|---|
 | 每天 00:05 | 签到 |
-| 每天 08:00 | 兜底重跑（接口幂等） |
+| 每 4 小时 | 兜底重跑 + Buddy 旅行轮询（接口幂等） |
 | 每月 1 号 | 仓库保活 |
 
 ## 命令
@@ -79,6 +80,7 @@ python3 tools/extract_local.py --set-secret
 | `python3 wb_signin.py auto` | 所有账号签到（workflow 用的就是这个） |
 | `python3 wb_signin.py status` | 所有账号只查状态 |
 | `python3 wb_signin.py doctor` | 离线检查所有账号的凭据格式 |
+| `python3 wb_signin.py travel` | 国内账号领旅行礼物 / 派出 Buddy（国际账号自动跳过） |
 | `python3 tools/extract_local.py --home <dir> --label <name>` | 导出一个账号到本地账本 |
 | `python3 tools/extract_local.py --set-secret` | 把账本全部账号推到 Secret |
 | `python3 tools/extract_local.py --from-store --set-secret` | 不重新解密，只推送账本 |
@@ -157,6 +159,7 @@ wbbal() { ~/bin/wbbalance "$@"; }
 - **Cache 丢了怎么办？** 自动回落到 Secret 里对应账号的凭据；只有那份也过期时才需要你重新导出。
 - **桌面端会被顶下线吗？** 不会。实测 CI 续期后，桌面端仍能正常续期并保持登录。真需要重新登录时，重新登录后通常也不需要动 Secret。
 - **WorkBuddy 改版失效？** 签到会失败并开 Issue，不会静默跳过。
+- **旅行功能都做什么？** 查 state：已到达就领礼物，空闲且今日名额未用完就派出 Buddy；旅行中不重复派。国内账号才参与。
 - **国际版（workbuddy.ai）怎么接？** 用 HOME=`~/.codebuddy-ci/intl` codebuddy 单独登录国际账号，再导出为第三个账号。
   接口路径、鉴权头、续期路径与国内版相同，只是 endpoint 为 `https://www.workbuddy.ai`，每天 25 分；令牌按 `.ai` 域名自动识别。
 - **凭据安全吗？** 仓库里没有任何凭据。但 `extract_local.py` 的输出等于账号密码，别贴到 issue、聊天记录或任何公开地方。

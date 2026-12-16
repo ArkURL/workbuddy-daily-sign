@@ -18,6 +18,7 @@ Automatically claim your daily WorkBuddy credits from the cloud — set it up on
 - **Cloud only** — no machine left on, no desktop app running, no local cron
 - **Self-renewing credentials** — the `refreshToken` rotates on every refresh; the newest pair lives in Actions Cache
 - **Idempotent** — checks the status first, so reruns never double-claim
+- **Buddy travel** — domestic accounts claim arrived gifts and depart once a day; polled every 4 hours
 - **Fails loudly** — opens an Issue on error, closes it automatically once recovered
 - **Zero dependencies** — stdlib-only Python, nothing to install on the runner
 - **Stays alive** — a monthly commit keeps the scheduled workflow from being disabled
@@ -68,7 +69,7 @@ Actions → 每日签到 → Run workflow. A `CLAIMED` or `ALREADY` line in the 
 | Time (UTC+8) | What happens |
 |---|---|
 | 00:05 daily | check-in |
-| 08:00 daily | backup run (idempotent) |
+| every 4 hours | backup run + Buddy travel poll (idempotent) |
 | 1st of each month | keep-alive commit |
 
 ## Commands
@@ -78,6 +79,7 @@ Actions → 每日签到 → Run workflow. A `CLAIMED` or `ALREADY` line in the 
 | `python3 wb_signin.py auto` | check in every account (what the workflow runs) |
 | `python3 wb_signin.py status` | query all accounts |
 | `python3 wb_signin.py doctor` | offline credential format check |
+| `python3 wb_signin.py travel` | claim travel gifts / depart Buddy (domestic accounts only) |
 | `python3 tools/extract_local.py --home <dir> --label <name>` | export one account into the local store |
 | `python3 tools/extract_local.py --set-secret` | push every stored account to the secret |
 | `python3 tools/extract_local.py --from-store --set-secret` | push without re-decrypting |
@@ -139,6 +141,7 @@ refresh), `accessExpiresAt` / `refreshExpiresAt` (epoch seconds), `domain`, opti
 - **Cache evicted?** The script falls back to the secret; you only need to re-export if that one expired too.
 - **Will the desktop app get logged out?** No. In practice both sides renew independently: CI keeps running while the app still refreshes and stays logged in.
 - **WorkBuddy changes its API?** The run fails and opens an Issue instead of silently skipping.
+- **What does travel do?** Reads state: claims an arrived gift, departs when idle and the daily quota is unused, skips while traveling. Domestic accounts only.
 - **International (workbuddy.ai)?** Log in with a dedicated HOME (`~/.codebuddy-ci/intl`) and export it as another account.
   Same endpoints, headers and refresh path; only the endpoint changes to `https://www.workbuddy.ai` (25 credits/day).
 - **Is it safe?** No credentials live in this repo. The output of `extract_local.py` is as sensitive as your password.
