@@ -45,10 +45,10 @@ git clone https://github.com/ArkURL/workbuddy-daily-sign.git
 cd workbuddy-daily-sign
 
 # Account A: desktop HOME
-python3 tools/extract_local.py --home ~ --label workbuddy
+python3 tools/extract_local.py --home ~ --label account-cn1
 
 # Account B: a different HOME (plaintext credentials, no Electron needed)
-python3 tools/extract_local.py --home <other-home> --label account-b
+python3 tools/extract_local.py --home <other-home> --label account-cn2
 
 # Both are in the local store; push them together
 python3 tools/extract_local.py --set-secret
@@ -95,7 +95,7 @@ check-in credits, not the balance). Tokens are refreshed automatically and writt
 go build -ldflags="-s -w" -o wbbalance ./cmd/wbbalance
 
 ./wbbalance                          # all accounts, table
-./wbbalance --name account-b       # one account
+./wbbalance --name account-cn2       # one account
 ./wbbalance --json                   # machine-readable
 ./wbbalance --verbose                # expand each credit package
 ```

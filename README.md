@@ -46,10 +46,10 @@ git clone https://github.com/ArkURL/workbuddy-daily-sign.git
 cd workbuddy-daily-sign
 
 # 账号 A：桌面端 HOME
-python3 tools/extract_local.py --home ~ --label workbuddy
+python3 tools/extract_local.py --home ~ --label account-cn1
 
 # 账号 B：另一个 HOME（明文凭据，不需要 Electron）
-python3 tools/extract_local.py --home <other-home> --label account-b
+python3 tools/extract_local.py --home <other-home> --label account-cn2
 
 # 两个账号都在本地账本里了，一次性推到 GitHub
 python3 tools/extract_local.py --set-secret
@@ -97,7 +97,7 @@ python3 tools/extract_local.py --set-secret
 go build -ldflags="-s -w" -o wbbalance ./cmd/wbbalance
 
 ./wbbalance                          # 所有账号，表格
-./wbbalance --name account-b       # 只看一个账号
+./wbbalance --name account-cn2       # 只看一个账号
 ./wbbalance --json                   # 机器可读
 ./wbbalance --verbose                # 展开每个积分包
 ```
@@ -120,7 +120,7 @@ wbbal() { ~/bin/wbbalance "$@"; }
 `WORKBUDDY_ACCOUNTS` 是数组，每个账号一项；旧的 `WORKBUDDY_AUTH`（单账号）仍兼容，可作兜底：
 
 ```json
-[{"name": "workbuddy", "state": { ... }}, {"name": "account-b", "state": { ... }}]
+[{"name": "account-cn1", "state": { ... }}, {"name": "account-cn2", "state": { ... }}, {"name": "account-intl1", "state": { ... }}]
 ```
 
 `state` 字段：
