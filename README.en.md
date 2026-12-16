@@ -49,7 +49,7 @@ cd workbuddy-daily-sign
 python3 tools/extract_local.py --home ~ --label account-cn1
 
 # Account B: a different HOME (plaintext credentials, no Electron needed)
-python3 tools/extract_local.py --home <other-home> --label account-cn2
+python3 tools/extract_local.py --home <home-of-account-b> --label account-cn2
 
 # Both are in the local store; push them together
 python3 tools/extract_local.py --set-secret

@@ -50,7 +50,7 @@ cd workbuddy-daily-sign
 python3 tools/extract_local.py --home ~ --label account-cn1
 
 # 账号 B：另一个 HOME（明文凭据，不需要 Electron）
-python3 tools/extract_local.py --home <other-home> --label account-cn2
+python3 tools/extract_local.py --home <账号B的HOME> --label account-cn2
 
 # 两个账号都在本地账本里了，一次性推到 GitHub
 python3 tools/extract_local.py --set-secret
