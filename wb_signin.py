@@ -610,9 +610,12 @@ def run_travel(state):
         return {"result": "TRAVEL_SKIP", "needs_attention": False,
                 "report": "国际版账号不参与国内版旅行"}
 
-    ensure_fresh(state)
+    # 独立旅行流程只读缓存、不自己续期，避免和签到流程同时刷同一条令牌链
+    no_refresh = os.environ.get("WORKBUDDY_NO_REFRESH", "").strip().lower() in ("1", "true", "yes", "on")
+    if not no_refresh:
+        ensure_fresh(state)
     code, body = call_get(state, TRAVEL_STATUS_PATH, attempts=2)
-    if code == 401 and state.get("refreshToken"):
+    if code == 401 and state.get("refreshToken") and not no_refresh:
         refresh_state(state)
         persist_state(state)
         code, body = call_get(state, TRAVEL_STATUS_PATH, attempts=2)
@@ -636,7 +639,7 @@ def run_travel(state):
     if stage == "arrived":
         record_id = dig(data, "record_id")
         ccode, claim_body = call(state, TRAVEL_CLAIM_PATH, {"record_id": record_id})
-        if ccode == 401 and state.get("refreshToken"):
+        if ccode == 401 and state.get("refreshToken") and not no_refresh:
             refresh_state(state)
             persist_state(state)
             ccode, claim_body = call(state, TRAVEL_CLAIM_PATH, {"record_id": record_id})

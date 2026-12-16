@@ -70,7 +70,7 @@ python3 tools/extract_local.py --set-secret
 | 时间（北京时间） | 做什么 |
 |---|---|
 | 每天 00:05 | 签到 |
-| 每 4 小时 | 兜底重跑 + Buddy 旅行轮询（接口幂等） |
+| 每 4 小时（错开 10 分） | Buddy 旅行轮询（独立 workflow） |
 | 每月 1 号 | 仓库保活 |
 
 ## 命令
@@ -159,6 +159,7 @@ wbbal() { ~/bin/wbbalance "$@"; }
 - **Cache 丢了怎么办？** 自动回落到 Secret 里对应账号的凭据；只有那份也过期时才需要你重新导出。
 - **桌面端会被顶下线吗？** 不会。实测 CI 续期后，桌面端仍能正常续期并保持登录。真需要重新登录时，重新登录后通常也不需要动 Secret。
 - **WorkBuddy 改版失效？** 签到会失败并开 Issue，不会静默跳过。
+- **旅行和签到是两个 workflow 吗？** 是。签到流程负责刷新凭据并写 Cache；旅行流程每 4 小时只读那份 Cache、自己不续期（`WORKBUDDY_NO_REFRESH=1`），避免两边同时刷同一条令牌链。
 - **旅行功能都做什么？** 查 state：已到达就领礼物，空闲且今日名额未用完就派出 Buddy；旅行中不重复派。国内账号才参与。
 - **国际版（workbuddy.ai）怎么接？** 用 HOME=`~/.codebuddy-ci/intl` codebuddy 单独登录国际账号，再导出为第三个账号。
   接口路径、鉴权头、续期路径与国内版相同，只是 endpoint 为 `https://www.workbuddy.ai`，每天 25 分；令牌按 `.ai` 域名自动识别。

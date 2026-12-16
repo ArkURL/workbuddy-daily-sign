@@ -1,0 +1,66 @@
+name: Buddy 旅行
+
+on:
+  schedule:
+    # 每 4 小时错开 10 分钟：只读签到流程刷新后的缓存，不自己续期
+    - cron: "10 */4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: workbuddy-travel
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  travel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 恢复签到流程写入的凭据
+        uses: actions/cache/restore@v4
+        with:
+          path: .state
+          key: wb-travel-read-${{ github.run_id }}
+          restore-keys: |
+            wb-auth-
+
+      - name: 领旅行礼物 / 派出 Buddy
+        env:
+          WORKBUDDY_ACCOUNTS: ${{ secrets.WORKBUDDY_ACCOUNTS }}
+          WORKBUDDY_STATE: .state/auth.json
+          WORKBUDDY_NO_REFRESH: "1"
+        run: |
+          set -o pipefail
+          python3 wb_signin.py travel | tee -a travel-result.jsonl
+
+      - name: 失败时开 Issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          details=$(jq -r 'select(.needs_attention == true) | "- 账号 \(.name)：\(.result) — \(.report)"' travel-result.jsonl 2>/dev/null || true)
+          [ -n "$details" ] || details="- 查看运行日志"
+          gh label create travel --color 1D76DB --description "Buddy 旅行告警" >/dev/null 2>&1 || true
+          number=$(gh issue list --state open --label travel --json number --jq '.[0].number // empty')
+          body=$(printf '%s\n\n%s\n\n- 运行日志：%s\n' 'Buddy 旅行这轮没跑成功。' "$details" "$RUN_URL")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "$body"
+          else
+            gh issue create --title "Buddy 旅行失败" --label travel --body "$body"
+          fi
+
+      - name: 恢复后关闭提醒
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          number=$(gh issue list --state open --label travel --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue close "$number" --comment "本轮旅行正常，自动关闭。"
+          fi

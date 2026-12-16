@@ -1,5 +1,6 @@
 .state/
 result.jsonl
+travel-result.jsonl
 accounts.json
 /wbbalance
 __pycache__/

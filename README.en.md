@@ -69,7 +69,7 @@ Actions → 每日签到 → Run workflow. A `CLAIMED` or `ALREADY` line in the 
 | Time (UTC+8) | What happens |
 |---|---|
 | 00:05 daily | check-in |
-| every 4 hours | backup run + Buddy travel poll (idempotent) |
+| every 4 hours (+10 min) | Buddy travel poll (separate workflow) |
 | 1st of each month | keep-alive commit |
 
 ## Commands
@@ -141,6 +141,7 @@ refresh), `accessExpiresAt` / `refreshExpiresAt` (epoch seconds), `domain`, opti
 - **Cache evicted?** The script falls back to the secret; you only need to re-export if that one expired too.
 - **Will the desktop app get logged out?** No. In practice both sides renew independently: CI keeps running while the app still refreshes and stays logged in.
 - **WorkBuddy changes its API?** The run fails and opens an Issue instead of silently skipping.
+- **Is travel a separate workflow?** Yes. The sign-in workflow refreshes credentials and writes the Cache; the travel workflow only reads it and never refreshes (`WORKBUDDY_NO_REFRESH=1`), so the two never race on the same token chain.
 - **What does travel do?** Reads state: claims an arrived gift, departs when idle and the daily quota is unused, skips while traveling. Domestic accounts only.
 - **International (workbuddy.ai)?** Log in with a dedicated HOME (`~/.codebuddy-ci/intl`) and export it as another account.
   Same endpoints, headers and refresh path; only the endpoint changes to `https://www.workbuddy.ai` (25 credits/day).

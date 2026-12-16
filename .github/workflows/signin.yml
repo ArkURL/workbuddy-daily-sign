@@ -2,9 +2,9 @@ name: 每日签到
 
 on:
   schedule:
-    # 北京时间 00:05 + 每 4 小时轮询：签到幂等，轮询用于及时领旅行礼物/补派出
+    # 北京时间 00:05 与 08:00（GitHub cron 用 UTC）；第二班是兜底，签到接口幂等
     - cron: "5 16 * * *"
-    - cron: "0 */4 * * *"
+    - cron: "0 0 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -41,15 +41,6 @@ jobs:
           set -o pipefail
           python3 wb_signin.py auto | tee -a result.jsonl
 
-      # 国内账号的 Buddy 旅行：领已到达的礼物、按每日名额派出；国际账号自动跳过
-      - name: Buddy 旅行
-        env:
-          WORKBUDDY_ACCOUNTS: ${{ secrets.WORKBUDDY_ACCOUNTS }}
-          WORKBUDDY_STATE: .state/auth.json
-          WORKBUDDY_STATE_OUT: .state/auth.json
-        run: |
-          set -o pipefail
-          python3 wb_signin.py travel | tee -a result.jsonl
 
       # 只有真的拿到了可用凭据才落盘，避免一次失败的运行把坏凭据写进缓存
       - name: 保存凭据状态
