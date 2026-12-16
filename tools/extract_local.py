@@ -28,6 +28,7 @@ import time
 AUTH_FILE_RELPATHS = {
     "darwin": [
         "Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info",
+        "Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop-ai.info",
         "Library/Application Support/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info",
     ],
     "win32": [
@@ -236,7 +237,7 @@ def ms_to_seconds(value):
     return None
 
 
-def build_state(auth_file=None, home=None):
+def build_state(auth_file=None, home=None, endpoint=None):
     path = find_auth_file(home, auth_file)
     try:
         with open(path, "r", encoding="utf-8") as handle:
@@ -275,7 +276,9 @@ def build_state(auth_file=None, home=None):
         "refreshExpiresAt": ms_to_seconds(auth.get("refreshExpiresAt")),
         "domain": auth.get("domain"),
         "enterpriseId": account.get("enterpriseId") or None,
-        "endpoint": auth.get("endpoint") or "https://copilot.tencent.com",
+        "endpoint": auth.get("endpoint") or endpoint
+                   or ("https://www.workbuddy.ai" if (auth.get("domain") or "").endswith(".ai")
+                       else "https://copilot.tencent.com"),
     }
     state = {k: v for k, v in state.items() if v not in (None, "")}
     if not state.get("accessToken"):
@@ -349,6 +352,7 @@ def main():
     parser.add_argument("--label", "--name", dest="label", default="workbuddy",
                         help="账号名，用于报表和账本（默认 workbuddy）")
     parser.add_argument("--auth-file", default=None, help="直接指定凭据文件路径")
+    parser.add_argument("--endpoint", default=None, help="覆盖接口地址（国际版填 https://www.workbuddy.ai）")
     parser.add_argument("--set-secret", action="store_true", help="把账本里的全部账号推到 GitHub Secret")
     parser.add_argument("--secret-name", default=SECRET_NAME, help="Secret 名称（默认 %s）" % SECRET_NAME)
     parser.add_argument("--repo", default=None, help="配合 --set-secret 指定 owner/repo")
@@ -370,7 +374,7 @@ def main():
         push_secret(entries, args.secret_name, args.repo)
         return 0
 
-    state = build_state(args.auth_file, args.home)
+    state = build_state(args.auth_file, args.home, args.endpoint)
     entries = upsert_store(args.label, args.home, state)
     if not args.set_secret:
         print(json.dumps(state, ensure_ascii=False, separators=(",", ":")))
