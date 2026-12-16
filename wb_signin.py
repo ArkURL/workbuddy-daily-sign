@@ -290,14 +290,6 @@ def _find_auth(obj):
     return None
 
 
-def refresh_path(state):
-    """国际版（workbuddy.ai / codebuddy.ai）用 /v2/auth/token/refresh，国内版用 /v2/plugin/...。"""
-    target = (state.get("domain") or "") + " " + state["endpoint"]
-    if "workbuddy.ai" in target or "codebuddy.ai" in target:
-        return "/v2/auth/token/refresh"
-    return REFRESH_PATH
-
-
 def refresh_state(state):
     """用 refreshToken 换一套新凭据；服务端不返新 refreshToken 时保留旧的。"""
     refresh = state.get("refreshToken")
@@ -324,7 +316,7 @@ def refresh_state(state):
         headers["X-Tenant-Id"] = state["enterpriseId"]
 
     # 续期是写操作，超时后重试可能撞上已轮换的旧 token，因此只试一次。
-    code, body = _request(state["endpoint"] + refresh_path(state), headers, {})
+    code, body = _request(state["endpoint"] + REFRESH_PATH, headers, {})
     if code == CODE_NO_NETWORK:
         raise SignError("NETWORK", "续期请求未能送达（%s），下次运行自动重试"
                         % (body.get("error") or "网络不可达"))
