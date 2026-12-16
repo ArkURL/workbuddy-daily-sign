@@ -157,6 +157,8 @@ wbbal() { ~/bin/wbbalance "$@"; }
 - **Cache 丢了怎么办？** 自动回落到 Secret 里对应账号的凭据；只有那份也过期时才需要你重新导出。
 - **桌面端会被顶下线吗？** 不会。实测 CI 续期后，桌面端仍能正常续期并保持登录。真需要重新登录时，重新登录后通常也不需要动 Secret。
 - **WorkBuddy 改版失效？** 签到会失败并开 Issue，不会静默跳过。
+- **国际版（workbuddy.ai）怎么接？** 用 HOME=`~/.codebuddy-ci/intl` codebuddy 单独登录国际账号，再导出为第三个账号。
+  接口路径、鉴权头、续期路径与国内版相同，只是 endpoint 为 `https://www.workbuddy.ai`，每天 25 分；令牌按 `.ai` 域名自动识别。
 - **凭据安全吗？** 仓库里没有任何凭据。但 `extract_local.py` 的输出等于账号密码，别贴到 issue、聊天记录或任何公开地方。
 
 ## 目录结构

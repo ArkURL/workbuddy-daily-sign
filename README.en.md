@@ -139,6 +139,8 @@ refresh), `accessExpiresAt` / `refreshExpiresAt` (epoch seconds), `domain`, opti
 - **Cache evicted?** The script falls back to the secret; you only need to re-export if that one expired too.
 - **Will the desktop app get logged out?** No. In practice both sides renew independently: CI keeps running while the app still refreshes and stays logged in.
 - **WorkBuddy changes its API?** The run fails and opens an Issue instead of silently skipping.
+- **International (workbuddy.ai)?** Log in with a dedicated HOME (`~/.codebuddy-ci/intl`) and export it as another account.
+  Same endpoints, headers and refresh path; only the endpoint changes to `https://www.workbuddy.ai` (25 credits/day).
 - **Is it safe?** No credentials live in this repo. The output of `extract_local.py` is as sensitive as your password.
 
 ## Credits
