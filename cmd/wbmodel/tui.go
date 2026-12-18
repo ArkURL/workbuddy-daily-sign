@@ -15,9 +15,17 @@ type modelsLoadedMsg struct {
 	models []string
 }
 
-type queryDoneMsg struct {
-	results []queryResult
+type queryProgressMsg struct {
+	index  int
+	total  int
+	result queryResult
 }
+
+type queryStreamMsg struct {
+	ch <-chan queryProgressMsg
+}
+
+type queryDoneMsg struct{}
 
 type queryResult struct {
 	Name string
@@ -40,6 +48,9 @@ type tuiModel struct {
 	filterName string
 	cache      map[string]int64
 	results    []queryResult
+	progress   int
+	total      int
+	stream     <-chan queryProgressMsg
 }
 
 func newTUIModel(accounts []account, limit int, filterName string) tuiModel {
@@ -82,25 +93,56 @@ func (m *tuiModel) applyFilter() {
 	m.cursor = 0
 }
 
-func (m tuiModel) runQueries() tea.Msg {
-	results := []queryResult{}
+func (m tuiModel) countTargets() int {
+	count := 0
 	for i := range m.accounts {
-		acc := &m.accounts[i]
-		if m.filterName != "" && acc.Name != m.filterName {
-			continue
+		if m.filterName == "" || m.accounts[i].Name == m.filterName {
+			count++
 		}
-		st := &acc.State
-		if st.Endpoint == "" {
-			st.Endpoint = defaultEndpoint
-		}
-		if needsRefresh(st) && st.RefreshToken != "" {
-			_ = refresh(st)
-		}
-		info := checkModelReset(st, m.selected, m.cache)
-		results = append(results, queryResult{Name: acc.Name, Info: info})
 	}
-	saveResetCache(m.cache)
-	return queryDoneMsg{results: results}
+	return count
+}
+
+func (m tuiModel) startQueries() tea.Msg {
+	targets := []int{}
+	for i := range m.accounts {
+		if m.filterName == "" || m.accounts[i].Name == m.filterName {
+			targets = append(targets, i)
+		}
+	}
+	ch := make(chan queryProgressMsg, len(targets)+1)
+	go func() {
+		total := len(targets)
+		for n, index := range targets {
+			acc := &m.accounts[index]
+			st := &acc.State
+			if st.Endpoint == "" {
+				st.Endpoint = defaultEndpoint
+			}
+			if needsRefresh(st) && st.RefreshToken != "" {
+				_ = refresh(st)
+			}
+			info := checkModelReset(st, m.selected, m.cache)
+			ch <- queryProgressMsg{
+				index:  n + 1,
+				total:  total,
+				result: queryResult{Name: acc.Name, Info: info},
+			}
+		}
+		saveResetCache(m.cache)
+		close(ch)
+	}()
+	return queryStreamMsg{ch: ch}
+}
+
+func nextQueryMsg(ch <-chan queryProgressMsg) tea.Cmd {
+	return func() tea.Msg {
+		msg, ok := <-ch
+		if !ok {
+			return queryDoneMsg{}
+		}
+		return msg
+	}
 }
 
 func containsFold(text, needle string) bool {
@@ -146,9 +188,18 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case queryStreamMsg:
+		m.stream = msg.ch
+		m.progress = 0
+		return m, nextQueryMsg(msg.ch)
+
+	case queryProgressMsg:
+		m.results = append(m.results, msg.result)
+		m.progress, m.total = msg.index, msg.total
+		return m, nextQueryMsg(m.stream)
+
 	case queryDoneMsg:
 		m.stage = "result"
-		m.results = msg.results
 		return m, nil
 
 	case spinner.TickMsg:
@@ -163,7 +214,11 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.stage == "result" {
 			if msg.String() == "enter" {
-				return m, tea.Quit
+				m.stage = "select"
+				m.results = nil
+				m.progress, m.total = 0, 0
+				m.searchMode = false
+				m.input.Blur()
 			}
 			return m, nil
 		}
@@ -180,7 +235,9 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if len(m.filtered) > 0 {
 					m.selected = m.filtered[m.cursor]
 					m.stage = "query"
-					return m, m.runQueries
+					m.total = m.countTargets()
+					m.progress = 0
+					return m, m.startQueries
 				}
 			}
 			var cmd tea.Cmd
@@ -196,7 +253,9 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if len(m.filtered) > 0 {
 				m.selected = m.filtered[m.cursor]
 				m.stage = "query"
-				return m, m.runQueries
+				m.total = m.countTargets()
+				m.progress = 0
+				return m, m.startQueries
 			}
 		case "up", "k":
 			if m.cursor > 0 {
@@ -236,7 +295,11 @@ func (m tuiModel) View() string {
 		return m.loadingView("正在发现可用模型…")
 	}
 	if m.stage == "query" {
-		return m.loadingView(fmt.Sprintf("正在查询 %d 个账号…", len(m.results)+1))
+		step := m.progress
+		if step < 1 {
+			step = 1
+		}
+		return m.loadingView(fmt.Sprintf("正在查询第 %d/%d 个账号…", step, m.total))
 	}
 	if m.stage == "result" {
 		title := lipgloss.NewStyle().Foreground(lipgloss.Color("63")).Bold(true).
@@ -245,12 +308,15 @@ func (m tuiModel) View() string {
 		separator := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).
 			Render("──────────────────────────────────────────────────")
 		lines := ""
+		if len(m.results) == 0 {
+			lines = lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("  没有匹配的账号") + "\n"
+		}
 		for _, result := range m.results {
 			name := lipgloss.NewStyle().Width(16).Render(result.Name)
 			lines += name + result.Info + "\n"
 		}
 		footer := lipgloss.NewStyle().Foreground(lipgloss.Color("245")).
-			Render("Enter 或 q 退出")
+			Render("Enter 返回上一级 · q 退出")
 		content := title + "\n" + model + "\n" + separator + "\n" + lines + separator + "\n" + footer
 		return m.box().Render(content)
 	}
@@ -310,7 +376,7 @@ func runModelTUI(accounts []account, limit int, filterName string) error {
 	if !isTerminal(os.Stdin.Fd()) {
 		return errors.New("TUI 需要终端；脚本中请使用 --models")
 	}
-	program := tea.NewProgram(newTUIModel(accounts, limit, filterName))
+	program := tea.NewProgram(newTUIModel(accounts, limit, filterName), tea.WithAltScreen())
 	_, err := program.Run()
 	return err
 }

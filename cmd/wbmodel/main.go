@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -78,6 +79,9 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels bool, limit in
 	}
 
 	if len(explicit) == 0 && !listModels {
+		if asJSON {
+			return errors.New("--json 需要配合 --models 指定模型")
+		}
 		if isTerminal(os.Stdin.Fd()) {
 			if err := runModelTUI(accounts, limit, filter); err != nil {
 				return err
@@ -565,7 +569,7 @@ func checkModelReset(st *state, model string, cache map[string]int64) string {
 		return "网络错误：" + err.Error()
 	}
 	key := st.UID + "|" + model
-	if status == http.StatusTooManyRequests {
+	if status == http.StatusTooManyRequests || isRateLimited(body) {
 		reset := parseResetTime(body)
 		if reset.IsZero() {
 			return "已限流（未返回重置时间）"
@@ -584,6 +588,27 @@ func checkModelReset(st *state, model string, cache map[string]int64) string {
 		return fmt.Sprintf("跳过（HTTP %d: %s）", status, failure.Msg)
 	}
 	return fmt.Sprintf("HTTP %d", status)
+}
+
+var resetMessageRE = regexp.MustCompile(
+	"(?:(?:will\\s+)?reset at|将在)\\s*(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2})\\s*(?:UTC\\+8|\\+08:00)")
+
+func isRateLimited(body []byte) bool {
+	var obj map[string]interface{}
+	if json.Unmarshal(body, &obj) != nil {
+		return false
+	}
+	if code, ok := obj["code"].(float64); ok && (int(code) == 6004 || int(code) == 429) {
+		return true
+	}
+	if data, ok := obj["data"].(map[string]interface{}); ok {
+		if code, ok := data["code"].(float64); ok && (int(code) == 6004 || int(code) == 429) {
+			return true
+		}
+	}
+	message, _ := obj["msg"].(string)
+	return strings.Contains(message, "usage exceeds frequency limit") ||
+		strings.Contains(message, "超出频率限制")
 }
 
 func parseResetTime(body []byte) time.Time {
@@ -622,6 +647,12 @@ func parseResetTime(body []byte) time.Time {
 			if number, err := strconv.ParseInt(fragment, 10, 64); err == nil {
 				return epochToTime(number)
 			}
+		}
+	}
+	if match := resetMessageRE.FindStringSubmatch(text); len(match) == 2 {
+		location := time.FixedZone("UTC+8", 8*60*60)
+		if parsed, err := time.ParseInLocation("2006-01-02 15:04:05", match[1], location); err == nil {
+			return parsed
 		}
 	}
 	return time.Time{}
