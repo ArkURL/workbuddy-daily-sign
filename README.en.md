@@ -66,7 +66,12 @@ go build -ldflags="-s -w" -o wbbalance ./cmd/wbbalance
 ./wbbalance                    # table
 ./wbbalance --json             # JSON
 ./wbbalance --name account-1   # one account
+./wbbalance --model deepseek-v4.1-flash   # check 429 reset time for a model
 ```
+
+Model check sends a 1-token request per account: it shows `Available` unless a 429 occurs, in which case the
+`resetTime` from the error is parsed and remembered in `~/.config/workbuddy-daily-sign/model-reset.json`.
+International accounts are skipped because their channel verification rejects the request.
 
 Reads `~/.config/workbuddy-daily-sign/accounts.json` (mode 600) by default; override with `--store` or
 `WORKBUDDY_ACCOUNTS_FILE`. Note: `total_credits` in check-in status is cumulative check-in credits,

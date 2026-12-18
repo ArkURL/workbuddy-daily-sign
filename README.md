@@ -66,7 +66,11 @@ go build -ldflags="-s -w" -o wbbalance ./cmd/wbbalance
 ./wbbalance                    # 表格
 ./wbbalance --json             # JSON
 ./wbbalance --name account-1   # 只看一个账号
+./wbbalance --model deepseek-v4.1-flash   # 检查该模型的 429 重置时间
 ```
+
+模型检查会向每个账号发一笔 1 token 的极小请求：未限流显示「可用」，触发 429 时解析响应里的 `resetTime` 并记住，
+重置时间缓存在 `~/.config/workbuddy-daily-sign/model-reset.json`。国际版账号因渠道校验会跳过。
 
 默认读 `~/.config/workbuddy-daily-sign/accounts.json`（权限 600），可用 `--store` 或
 `WORKBUDDY_ACCOUNTS_FILE` 覆盖。签到状态里的 `total_credits` 是累计签到积分，
