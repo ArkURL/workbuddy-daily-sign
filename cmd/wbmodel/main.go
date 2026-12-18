@@ -40,26 +40,25 @@ type account struct {
 
 func main() {
 	store := flag.String("store", "", "账本路径（默认 ~/.config/workbuddy-daily-sign/accounts.json）")
-	models := flag.String("models", "deepseek-v4.1-flash", "逗号分隔的模型名")
+	models := flag.String("models", "", "逗号分隔的模型名；留空则自动从接口发现")
+	listModels := flag.Bool("list-models", false, "只列出各账号可用模型，不查重置时间")
+	limit := flag.Int("limit", 12, "自动发现时每个账号最多检查几个模型（0=不限）")
 	filter := flag.String("name", "", "只查指定账号")
 	asJSON := flag.Bool("json", false, "输出 JSON")
 	flag.Parse()
 
-	if err := run(*store, *models, *filter, *asJSON); err != nil {
+	if err := run(*store, *models, *filter, *asJSON, *listModels, *limit); err != nil {
 		fmt.Fprintln(os.Stderr, "wbmodel:", err)
 		os.Exit(1)
 	}
 }
 
-func run(storeFlag, modelsFlag, filter string, asJSON bool) error {
-	modelList := []string{}
+func run(storeFlag, modelsFlag, filter string, asJSON, listModels bool, limit int) error {
+	explicit := []string{}
 	for _, item := range strings.Split(modelsFlag, ",") {
 		if name := strings.TrimSpace(item); name != "" {
-			modelList = append(modelList, name)
+			explicit = append(explicit, name)
 		}
-	}
-	if len(modelList) == 0 {
-		return errors.New("至少指定一个模型")
 	}
 
 	path, fromEnv, err := resolveStore(storeFlag)
@@ -80,7 +79,7 @@ func run(storeFlag, modelsFlag, filter string, asJSON bool) error {
 		Model string `json:"model"`
 		Info  string `json:"info"`
 	}
-	pairs := make([]pair, 0, len(accounts)*len(modelList))
+	pairs := make([]pair, 0, len(accounts)*12)
 	changed := false
 	for i := range accounts {
 		acc := &accounts[i]
@@ -96,6 +95,22 @@ func run(storeFlag, modelsFlag, filter string, asJSON bool) error {
 				changed = true
 			}
 		}
+		modelList := explicit
+		if len(modelList) == 0 || listModels {
+			discovered, err := discoverModels(st)
+			if err != nil {
+				modelList = []string{"发现失败：" + err.Error()}
+			} else {
+				modelList = discovered
+				if limit > 0 && len(modelList) > limit && !listModels {
+					modelList = modelList[:limit]
+				}
+			}
+		}
+		if listModels {
+			fmt.Printf("%s: %s\n", acc.Name, strings.Join(modelList, ", "))
+			continue
+		}
 		for _, model := range modelList {
 			info := checkModelReset(st, model, cache)
 			pairs = append(pairs, pair{Name: acc.Name, Model: model, Info: info})
@@ -105,6 +120,9 @@ func run(storeFlag, modelsFlag, filter string, asJSON bool) error {
 		_ = saveAccounts(path, accounts)
 	}
 	saveResetCache(cache)
+	if listModels {
+		return nil
+	}
 
 	if asJSON {
 		return json.NewEncoder(os.Stdout).Encode(pairs)
@@ -180,6 +198,76 @@ func saveAccounts(path string, accounts []account) error {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+func get(url string, h http.Header) (int, []byte, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header = h
+	client := &http.Client{Timeout: requestTimeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, body, err
+}
+
+func discoverModels(st *state) ([]string, error) {
+	h := headers(st)
+	h.Set("User-Agent", "WorkBuddy/5.13.1")
+	for _, path := range []string{"/v2/enterprises/personal/models", "/v3/config"} {
+		code, body, err := get(st.Endpoint+path, h)
+		if err != nil || code != http.StatusOK {
+			continue
+		}
+		var cfg struct {
+			Data struct {
+				Models []struct {
+					ID string `json:"id"`
+				} `json:"models"`
+				Agents []struct {
+					Name   string   `json:"name"`
+					Models []string `json:"models"`
+				} `json:"agents"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &cfg); err != nil {
+			continue
+		}
+		seen := map[string]bool{}
+		models := []string{}
+		for _, item := range cfg.Data.Models {
+			id := strings.TrimSpace(item.ID)
+			if id == "" || id == "auto" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			models = append(models, id)
+		}
+		if len(models) == 0 {
+			for _, agent := range cfg.Data.Agents {
+				if agent.Name != "cli" && agent.Name != "craft" {
+					continue
+				}
+				for _, id := range agent.Models {
+					id = strings.TrimSpace(id)
+					if id == "" || id == "auto" || seen[id] {
+						continue
+					}
+					seen[id] = true
+					models = append(models, id)
+				}
+			}
+		}
+		if len(models) > 0 {
+			return models, nil
+		}
+	}
+	return nil, errors.New("接口未返回模型列表")
 }
 
 func needsRefresh(st *state) bool {
