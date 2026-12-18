@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -12,7 +13,7 @@ import (
 )
 
 type modelsLoadedMsg struct {
-	models []string
+	options []modelOption
 }
 
 type queryProgressMsg struct {
@@ -33,28 +34,33 @@ type queryResult struct {
 }
 
 type tuiModel struct {
-	accounts   []account
-	spinner    spinner.Model
-	input      textinput.Model
-	models     []string
-	filtered   []string
-	cursor     int
-	stage      string
-	width      int
-	height     int
-	selected   string
-	limit      int
-	searchMode bool
-	filterName string
-	force      bool
-	cache      map[string]int64
-	results    []queryResult
-	progress   int
-	total      int
-	stream     <-chan queryProgressMsg
+	accounts      []account
+	spinner       spinner.Model
+	input         textinput.Model
+	models        []modelOption
+	filtered      []modelOption
+	cursor        int
+	stage         string
+	width         int
+	height        int
+	selected      string
+	selectedRealm string
+	realmFilter   string
+	realmTab      string
+	limit         int
+	searchMode    bool
+	filterName    string
+	force         bool
+	cache         map[string]int64
+	results       []queryResult
+	pinned        map[string]bool
+	pinnedOrder   []string
+	progress      int
+	total         int
+	stream        <-chan queryProgressMsg
 }
 
-func newTUIModel(accounts []account, limit int, filterName string, force bool) tuiModel {
+func newTUIModel(accounts []account, limit int, filterName string, force bool, realmFilter string) tuiModel {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
@@ -63,17 +69,28 @@ func newTUIModel(accounts []account, limit int, filterName string, force bool) t
 	input.CharLimit = 64
 	input.Width = 32
 	return tuiModel{
-		accounts:   accounts,
-		spinner:    s,
-		input:      input,
-		stage:      "loading",
-		width:      80,
-		height:     24,
-		limit:      limit,
-		filterName: filterName,
-		force:      force,
-		cache:      loadResetCache(),
+		accounts:    accounts,
+		spinner:     s,
+		input:       input,
+		stage:       "loading",
+		width:       80,
+		height:      24,
+		limit:       limit,
+		filterName:  filterName,
+		force:       force,
+		realmFilter: realmFilter,
+		cache:       loadResetCache(),
+		pinned:      loadPinnedMap(),
+		pinnedOrder: loadPinnedModels(),
 	}
+}
+
+func loadPinnedMap() map[string]bool {
+	result := map[string]bool{}
+	for _, key := range loadPinnedModels() {
+		result[key] = true
+	}
+	return result
 }
 
 func (m tuiModel) Init() tea.Cmd {
@@ -81,24 +98,59 @@ func (m tuiModel) Init() tea.Cmd {
 }
 
 func (m tuiModel) loadModels() tea.Msg {
-	return modelsLoadedMsg{models: discoverAllModels(m.accounts)}
+	return modelsLoadedMsg{options: discoverAllModelOptions(m.accounts)}
 }
 
 func (m *tuiModel) applyFilter() {
 	needle := m.input.Value()
 	m.filtered = nil
+	matches := func(model modelOption) bool {
+		if m.realmTab != "" && model.Realm != m.realmTab {
+			return false
+		}
+		return needle == "" || containsFold(model.ID, needle)
+	}
+	seen := map[string]bool{}
+	for _, key := range m.pinnedOrder {
+		for _, model := range m.models {
+			if modelKey(model) == key && matches(model) {
+				m.filtered = append(m.filtered, model)
+				seen[key] = true
+				break
+			}
+		}
+	}
 	for _, model := range m.models {
-		if needle == "" || containsFold(model, needle) {
+		key := modelKey(model)
+		if !seen[key] && matches(model) {
 			m.filtered = append(m.filtered, model)
 		}
 	}
 	m.cursor = 0
 }
 
+func (m tuiModel) accountSelected(i int) bool {
+	if m.filterName != "" && m.accounts[i].Name != m.filterName {
+		return false
+	}
+	st := m.accounts[i].State
+	if st.Endpoint == "" {
+		st.Endpoint = defaultEndpoint
+	}
+	realm := realmOf(&st)
+	if m.realmFilter != "" && realm != m.realmFilter {
+		return false
+	}
+	if m.selectedRealm != "" && realm != m.selectedRealm {
+		return false
+	}
+	return true
+}
+
 func (m tuiModel) countTargets() int {
 	count := 0
 	for i := range m.accounts {
-		if m.filterName == "" || m.accounts[i].Name == m.filterName {
+		if m.accountSelected(i) {
 			count++
 		}
 	}
@@ -108,7 +160,7 @@ func (m tuiModel) countTargets() int {
 func (m tuiModel) startQueries() tea.Msg {
 	targets := []int{}
 	for i := range m.accounts {
-		if m.filterName == "" || m.accounts[i].Name == m.filterName {
+		if m.accountSelected(i) {
 			targets = append(targets, i)
 		}
 	}
@@ -182,10 +234,17 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case modelsLoadedMsg:
 		if m.stage == "loading" {
 			m.stage = "select"
-			m.models = msg.models
-			if m.limit > 0 && len(m.models) > m.limit {
-				m.models = m.models[:m.limit]
+			options := msg.options
+			if m.realmFilter != "" {
+				filtered := make([]modelOption, 0, len(options))
+				for _, option := range options {
+					if option.Realm == m.realmFilter {
+						filtered = append(filtered, option)
+					}
+				}
+				options = filtered
 			}
+			m.models = limitModelOptions(options, m.limit)
 			m.applyFilter()
 		}
 		return m, nil
@@ -227,6 +286,20 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.stage != "select" {
 			return m, nil
 		}
+		if msg.String() == "tab" {
+			if m.realmFilter == "" {
+				switch m.realmTab {
+				case "":
+					m.realmTab = "cn"
+				case "cn":
+					m.realmTab = "intl"
+				default:
+					m.realmTab = ""
+				}
+				m.applyFilter()
+			}
+			return m, nil
+		}
 		if m.searchMode {
 			switch msg.String() {
 			case "esc":
@@ -235,7 +308,8 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			case "enter":
 				if len(m.filtered) > 0 {
-					m.selected = m.filtered[m.cursor]
+					m.selected = m.filtered[m.cursor].ID
+					m.selectedRealm = m.filtered[m.cursor].Realm
 					m.stage = "query"
 					m.total = m.countTargets()
 					m.progress = 0
@@ -253,9 +327,39 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.input.Focus()
 		case "f":
 			m.force = !m.force
+		case "p":
+			if len(m.filtered) > 0 {
+				item := m.filtered[m.cursor]
+				key := modelKey(item)
+				if m.pinned == nil {
+					m.pinned = map[string]bool{}
+				}
+				if m.pinned[key] {
+					delete(m.pinned, key)
+					nextOrder := make([]string, 0, len(m.pinnedOrder))
+					for _, existing := range m.pinnedOrder {
+						if existing != key {
+							nextOrder = append(nextOrder, existing)
+						}
+					}
+					m.pinnedOrder = nextOrder
+				} else {
+					m.pinned[key] = true
+					m.pinnedOrder = append(m.pinnedOrder, key)
+				}
+				savePinnedModels(m.pinnedOrder)
+				m.applyFilter()
+				for i, option := range m.filtered {
+					if modelKey(option) == key {
+						m.cursor = i
+						break
+					}
+				}
+			}
 		case "enter":
 			if len(m.filtered) > 0 {
-				m.selected = m.filtered[m.cursor]
+				m.selected = m.filtered[m.cursor].ID
+				m.selectedRealm = m.filtered[m.cursor].Realm
 				m.stage = "query"
 				m.total = m.countTargets()
 				m.progress = 0
@@ -292,6 +396,49 @@ func (m tuiModel) loadingView(message string) string {
 		Bold(true).
 		Render(m.spinner.View() + " " + message)
 	return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, m.box().Render(content))
+}
+
+func (m tuiModel) realmCount(realm string) int {
+	count := 0
+	for _, option := range m.models {
+		if realm == "" || option.Realm == realm {
+			count++
+		}
+	}
+	return count
+}
+
+func (m tuiModel) renderTabs() string {
+	type tab struct {
+		key   string
+		label string
+	}
+	tabs := []tab{{"", "全部"}, {"cn", "国内版"}, {"intl", "国际版"}}
+	active := lipgloss.NewStyle().Foreground(lipgloss.Color("86")).Bold(true)
+	inactive := lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	parts := make([]string, 0, len(tabs))
+	for _, item := range tabs {
+		label := fmt.Sprintf("%s %d", item.label, m.realmCount(item.key))
+		if item.key == m.realmTab {
+			parts = append(parts, active.Render("["+label+"]"))
+		} else {
+			parts = append(parts, inactive.Render(" "+label+" "))
+		}
+	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color("63")).Render("区域: ") + strings.Join(parts, " ")
+}
+
+func (m tuiModel) modelColumnWidths() (int, int) {
+	idWidth, creditWidth := 12, lipgloss.Width("积分倍率")
+	for _, option := range m.models {
+		if width := lipgloss.Width(option.ID); width > idWidth {
+			idWidth = width
+		}
+		if width := lipgloss.Width(option.Credits); width > creditWidth {
+			creditWidth = width
+		}
+	}
+	return idWidth, creditWidth
 }
 
 func (m tuiModel) View() string {
@@ -339,11 +486,12 @@ func (m tuiModel) View() string {
 	if m.searchMode {
 		searchHint = m.input.View()
 	}
+	tabBar := m.renderTabs()
 	inputView := lipgloss.NewStyle().Foreground(lipgloss.Color("86")).Render("搜索: ") + searchHint
 	separator := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).
 		Render("──────────────────────────────────────────────────")
 
-	maxItems := m.height - 9
+	maxItems := m.height - 11
 	if maxItems > 15 {
 		maxItems = 15
 	}
@@ -358,14 +506,24 @@ func (m tuiModel) View() string {
 	if end > len(m.filtered) {
 		end = len(m.filtered)
 	}
-	lines := ""
+	idWidth, creditWidth := m.modelColumnWidths()
+	headerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Bold(true)
+	lines := "    " +
+		headerStyle.Width(idWidth).Render("模型 ID") + "  " +
+		headerStyle.Width(creditWidth).Render("积分倍率") + "\n"
 	for i := start; i < end; i++ {
 		item := m.filtered[i]
+		idCell := lipgloss.NewStyle().Width(idWidth).Render(item.ID)
+		creditCell := lipgloss.NewStyle().Width(creditWidth).Render(item.Credits)
+		star := "  "
+		if m.pinned[modelKey(item)] {
+			star = "★ "
+		}
 		if i == m.cursor {
 			style := lipgloss.NewStyle().Foreground(lipgloss.Color("86")).Bold(true)
-			lines += style.Render("❯ "+item) + "\n"
+			lines += style.Render("❯ "+star+idCell+"  "+creditCell) + "\n"
 		} else {
-			lines += lipgloss.NewStyle().Foreground(lipgloss.Color("252")).Render("  "+item) + "\n"
+			lines += lipgloss.NewStyle().Foreground(lipgloss.Color("252")).Render("  "+star+idCell+"  "+creditCell) + "\n"
 		}
 	}
 	if len(m.filtered) == 0 {
@@ -373,9 +531,9 @@ func (m tuiModel) View() string {
 	}
 
 	footer := lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Render(
-		fmt.Sprintf("↑/↓ 或 j/k 移动 · / 搜索 · f 强制请求 · Enter 确认 · q 退出 · 共 %d 个模型", len(m.filtered)))
+		fmt.Sprintf("Tab 切换区域 · ↑/↓ 或 j/k 移动 · / 搜索 · p 置顶 · f 强制请求 · Enter 确认 · q 退出 · 共 %d 个模型", len(m.filtered)))
 
-	content := title + "\n" + inputView + "\n" + separator + "\n" + lines + separator + "\n" + footer
+	content := title + "\n" + tabBar + "\n" + inputView + "\n" + separator + "\n" + lines + separator + "\n" + footer
 	return m.box().Render(content)
 }
 
@@ -384,11 +542,11 @@ func isTerminal(fd uintptr) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-func runModelTUI(accounts []account, limit int, filterName string, force bool) error {
+func runModelTUI(accounts []account, limit int, filterName string, force bool, realmFilter string) error {
 	if !isTerminal(os.Stdin.Fd()) {
 		return errors.New("TUI 需要终端；脚本中请使用 --models")
 	}
-	program := tea.NewProgram(newTUIModel(accounts, limit, filterName, force), tea.WithAltScreen())
+	program := tea.NewProgram(newTUIModel(accounts, limit, filterName, force, realmFilter), tea.WithAltScreen())
 	_, err := program.Run()
 	return err
 }

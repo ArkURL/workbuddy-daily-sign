@@ -74,7 +74,7 @@ while `wbbalance` shows the available balance.
 
 ## Multi-model reset check
 
-`wbmodel` is a standalone tool (Go + Bubble Tea): it shows a loading spinner first, then opens a TUI to pick one model, shows the query spinner and result table inside the same TUI — no CLI output afterwards, no bulk queries. Use ↑/↓ or j/k to move, press `/` to search (Esc leaves search), `f` toggles forced real requests, Enter to confirm, q to quit; non-terminal environments fall back to a numbered prompt.
+`wbmodel` is a standalone tool (Go + Bubble Tea): it shows a loading spinner first, then opens a TUI to pick one model, shows the query spinner and result table inside the same TUI — no CLI output afterwards, no bulk queries. Use ↑/↓ or j/k to move, press `/` to search (Esc leaves search), `f` toggles forced real requests, `p` pins/unpins models (persisted), Enter to confirm, q to quit; non-terminal environments fall back to a numbered prompt.
 
 ``@bash
 go build -o wbmodel ./cmd/wbmodel
@@ -83,6 +83,8 @@ go build -o wbmodel ./cmd/wbmodel
 ./wbmodel --models deepseek-v4.1-flash # skip the prompt
 ./wbmodel --models deepseek-v4.1-flash --force # ignore logs, force a real request
 ``@
+
+Domestic models only query domestic accounts and international models only query international accounts; `--realm cn|intl` forces a region (same-ID models default to domestic).
 
 Balance query only reports credits; use `wbmodel` for model reset times. International accounts use official CLI identity headers; frequent checks may be disconnected by the server — retry later.
 

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -47,19 +48,24 @@ func main() {
 	store := flag.String("store", "", "账本路径（默认 ~/.config/workbuddy-daily-sign/accounts.json）")
 	models := flag.String("models", "", "逗号分隔的模型名；留空则列出模型并交互式选择一个")
 	listModels := flag.Bool("list-models", false, "只列出各账号可用模型，不查重置时间")
-	limit := flag.Int("limit", 12, "交互式列表最多显示几个模型（0=不限）")
+	limit := flag.Int("limit", 0, "最多显示/查询几个模型（0=不限，默认不限）")
 	filter := flag.String("name", "", "只查指定账号")
 	asJSON := flag.Bool("json", false, "输出 JSON")
 	force := flag.Bool("force", false, "忽略本地日志，强制发送真实请求")
+	realm := flag.String("realm", "", "只查询指定区域账号：cn 或 intl")
 	flag.Parse()
 
-	if err := run(*store, *models, *filter, *asJSON, *listModels, *force, *limit); err != nil {
+	if err := run(*store, *models, *filter, *realm, *asJSON, *listModels, *force, *limit); err != nil {
 		fmt.Fprintln(os.Stderr, "wbmodel:", err)
 		os.Exit(1)
 	}
 }
 
-func run(storeFlag, modelsFlag, filter string, asJSON, listModels, force bool, limit int) error {
+func run(storeFlag, modelsFlag, filter, realmFlag string, asJSON, listModels, force bool, limit int) error {
+	realmFilter := strings.ToLower(strings.TrimSpace(realmFlag))
+	if realmFilter != "" && realmFilter != "cn" && realmFilter != "intl" {
+		return errors.New("--realm 只支持 cn 或 intl")
+	}
 	explicit := []string{}
 	for _, item := range strings.Split(modelsFlag, ",") {
 		if name := strings.TrimSpace(item); name != "" {
@@ -79,12 +85,42 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels, force bool, l
 		return errors.New("账本里没有账号")
 	}
 
-	if len(explicit) == 0 && !listModels {
+	if listModels {
+		targets := make([]account, 0, len(accounts))
+		changed := false
+		for i := range accounts {
+			acc := &accounts[i]
+			if filter != "" && acc.Name != filter {
+				continue
+			}
+			st := &acc.State
+			if st.Endpoint == "" {
+				st.Endpoint = defaultEndpoint
+			}
+			if needsRefresh(st) && st.RefreshToken != "" {
+				if err := refresh(st); err == nil {
+					changed = true
+				}
+			}
+			targets = append(targets, *acc)
+		}
+		if changed && !fromEnv && path != "" {
+			_ = saveAccounts(path, accounts)
+		}
+		options := limitModelOptions(discoverAllModelOptions(targets), limit)
+		if len(options) == 0 {
+			return errors.New("没有从接口发现可用模型")
+		}
+		printModelOptions(options)
+		return nil
+	}
+
+	if len(explicit) == 0 {
 		if asJSON {
 			return errors.New("--json 需要配合 --models 指定模型")
 		}
 		if isTerminal(os.Stdin.Fd()) {
-			if err := runModelTUI(accounts, limit, filter, force); err != nil {
+			if err := runModelTUI(accounts, limit, filter, force, realmFilter); err != nil {
 				return err
 			}
 			if !fromEnv && path != "" {
@@ -92,18 +128,27 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels, force bool, l
 			}
 			return nil
 		}
-		discovered := discoverAllModels(accounts)
-		if len(discovered) == 0 {
+		options := limitModelOptions(discoverAllModelOptions(accounts), limit)
+		if len(options) == 0 {
 			return errors.New("没有从接口发现可用模型，请用 --models 指定")
 		}
-		if limit > 0 && len(discovered) > limit {
-			discovered = discovered[:limit]
-		}
-		selected, err := promptSelect(discovered)
+		selected, err := promptSelect(options)
 		if err != nil {
 			return err
 		}
-		explicit = []string{selected}
+		explicit = []string{selected.ID}
+		if realmFilter == "" {
+			realmFilter = selected.Realm
+		}
+	}
+
+	modelRealms := map[string]string{}
+	if realmFilter == "" && len(explicit) > 0 {
+		for _, option := range discoverAllModelOptions(accounts) {
+			if _, exists := modelRealms[option.ID]; !exists {
+				modelRealms[option.ID] = option.Realm
+			}
+		}
 	}
 
 	cache := loadResetCache()
@@ -128,19 +173,16 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels, force bool, l
 				changed = true
 			}
 		}
-		if listModels {
-			discovered, err := discoverModels(st)
-			if err != nil {
-				fmt.Printf("%s: 发现失败：%s\n", acc.Name, err)
-			} else {
-				if limit > 0 && len(discovered) > limit {
-					discovered = discovered[:limit]
-				}
-				fmt.Printf("%s: %s\n", acc.Name, strings.Join(discovered, ", "))
-			}
-			continue
-		}
+		accountRealm := realmOf(st)
 		for _, model := range explicit {
+			if realmFilter != "" && accountRealm != realmFilter {
+				continue
+			}
+			if realmFilter == "" {
+				if modelRealm, ok := modelRealms[model]; ok && accountRealm != modelRealm {
+					continue
+				}
+			}
 			info := checkModelReset(st, model, cache, force)
 			pairs = append(pairs, pair{Name: acc.Name, Model: model, Info: info})
 		}
@@ -149,9 +191,6 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels, force bool, l
 		_ = saveAccounts(path, accounts)
 	}
 	saveResetCache(cache)
-	if listModels {
-		return nil
-	}
 
 	if asJSON {
 		return json.NewEncoder(os.Stdout).Encode(pairs)
@@ -245,64 +284,52 @@ func get(url string, h http.Header) (int, []byte, error) {
 	return resp.StatusCode, body, err
 }
 
-func discoverAllModels(accounts []account) []string {
-	seen := map[string]bool{}
-	models := []string{}
-	realms := map[string]bool{}
-	for i := range accounts {
-		st := accounts[i].State
-		if st.Endpoint == "" {
-			st.Endpoint = defaultEndpoint
-		}
-		realm := "cn"
-		if strings.Contains(st.Domain, ".ai") || strings.Contains(st.Endpoint, ".ai") {
-			realm = "intl"
-		}
-		if realms[realm] {
-			continue
-		}
-		found, err := discoverModels(&st)
-		if err != nil {
-			continue
-		}
-		realms[realm] = true
-		for _, id := range found {
-			if !seen[id] {
-				seen[id] = true
-				models = append(models, id)
-			}
-		}
-		if len(realms) == 2 {
-			break
-		}
-	}
-	return models
+type modelOption struct {
+	ID      string
+	Credits string
+	Realm   string
 }
 
-func promptSelect(models []string) (string, error) {
-	fmt.Fprintln(os.Stderr, "请选择要查询的模型：")
-	for i, model := range models {
-		fmt.Fprintf(os.Stderr, "%2d) %s\n", i+1, model)
+func realmOf(st *state) string {
+	if strings.Contains(st.Domain, ".ai") || strings.Contains(st.Endpoint, ".ai") {
+		return "intl"
 	}
-	fmt.Fprint(os.Stderr, "输入序号或模型名：")
-	reader := bufio.NewReader(os.Stdin)
-	line, err := reader.ReadString('\n')
-	if err != nil && strings.TrimSpace(line) == "" {
-		return "", errors.New("无法读取选择")
-	}
-	choice := strings.TrimSpace(line)
-	if number, err := strconv.Atoi(choice); err == nil && number >= 1 && number <= len(models) {
-		return models[number-1], nil
-	}
-	for _, model := range models {
-		if model == choice {
-			return model, nil
-		}
-	}
-	return "", fmt.Errorf("无效选择：%s", choice)
+	return "cn"
 }
 
-func discoverModels(st *state) ([]string, error) {
+func realmLabel(realm string) string {
+	if realm == "intl" {
+		return "国际版"
+	}
+	return "国内版"
+}
+
+func formatCredits(raw string) string {
+	text := strings.TrimSpace(raw)
+	if text == "" {
+		return "-"
+	}
+	text = strings.TrimSpace(strings.TrimSuffix(text, "credits"))
+	if text == "" {
+		return "-"
+	}
+	return text
+}
+
+func sortModelOptions(options []modelOption) {
+	sort.SliceStable(options, func(i, j int) bool {
+		return strings.ToLower(options[i].ID) < strings.ToLower(options[j].ID)
+	})
+}
+
+func limitModelOptions(options []modelOption, limit int) []modelOption {
+	if limit > 0 && len(options) > limit {
+		return options[:limit]
+	}
+	return options
+}
+
+func discoverModelOptions(st *state) ([]modelOption, error) {
 	h := headers(st)
 	h.Set("User-Agent", "WorkBuddy/5.13.1")
 	for _, path := range []string{"/v2/enterprises/personal/models", "/v3/config"} {
@@ -313,7 +340,8 @@ func discoverModels(st *state) ([]string, error) {
 		var cfg struct {
 			Data struct {
 				Models []struct {
-					ID string `json:"id"`
+					ID      string `json:"id"`
+					Credits string `json:"credits"`
 				} `json:"models"`
 				Agents []struct {
 					Name   string   `json:"name"`
@@ -325,16 +353,16 @@ func discoverModels(st *state) ([]string, error) {
 			continue
 		}
 		seen := map[string]bool{}
-		models := []string{}
+		options := []modelOption{}
 		for _, item := range cfg.Data.Models {
 			id := strings.TrimSpace(item.ID)
 			if id == "" || id == "auto" || seen[id] {
 				continue
 			}
 			seen[id] = true
-			models = append(models, id)
+			options = append(options, modelOption{ID: id, Credits: formatCredits(item.Credits)})
 		}
-		if len(models) == 0 {
+		if len(options) == 0 {
 			for _, agent := range cfg.Data.Agents {
 				if agent.Name != "cli" && agent.Name != "craft" {
 					continue
@@ -345,15 +373,88 @@ func discoverModels(st *state) ([]string, error) {
 						continue
 					}
 					seen[id] = true
-					models = append(models, id)
+					options = append(options, modelOption{ID: id, Credits: "-"})
 				}
 			}
 		}
-		if len(models) > 0 {
-			return models, nil
+		if len(options) > 0 {
+			sortModelOptions(options)
+			return options, nil
 		}
 	}
 	return nil, errors.New("接口未返回模型列表")
+}
+
+func discoverAllModelOptions(accounts []account) []modelOption {
+	discovered := map[string]bool{}
+	byRealm := map[string][]modelOption{}
+	for i := range accounts {
+		st := accounts[i].State
+		if st.Endpoint == "" {
+			st.Endpoint = defaultEndpoint
+		}
+		realm := realmOf(&st)
+		if discovered[realm] {
+			continue
+		}
+		found, err := discoverModelOptions(&st)
+		if err != nil || len(found) == 0 {
+			continue
+		}
+		discovered[realm] = true
+		for j := range found {
+			found[j].Realm = realm
+		}
+		byRealm[realm] = found
+		if len(discovered) == 2 {
+			break
+		}
+	}
+	result := append([]modelOption{}, byRealm["cn"]...)
+	result = append(result, byRealm["intl"]...)
+	return result
+}
+
+func printModelOptions(options []modelOption) {
+	lastRealm := ""
+	for _, option := range options {
+		if option.Realm != lastRealm {
+			if lastRealm != "" {
+				fmt.Println()
+			}
+			fmt.Printf("[%s]\n", realmLabel(option.Realm))
+			lastRealm = option.Realm
+		}
+		fmt.Printf("  %-36s %s\n", option.ID, option.Credits)
+	}
+}
+
+func promptSelect(options []modelOption) (modelOption, error) {
+	fmt.Fprintln(os.Stderr, "请选择要查询的模型：")
+	lastRealm := ""
+	for i, option := range options {
+		if option.Realm != lastRealm {
+			fmt.Fprintf(os.Stderr, "\n[%s]\n", realmLabel(option.Realm))
+			lastRealm = option.Realm
+		}
+		fmt.Fprintf(os.Stderr, "%2d) %-36s %s\n", i+1, option.ID, option.Credits)
+	}
+	fmt.Fprint(os.Stderr, "输入序号或模型名：")
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil && strings.TrimSpace(line) == "" {
+		return modelOption{}, errors.New("无法读取选择")
+	}
+	choice := strings.TrimSpace(line)
+	if number, err := strconv.Atoi(choice); err == nil && number >= 1 && number <= len(options) {
+		return options[number-1], nil
+	}
+	for _, option := range options {
+		if option.ID == choice {
+			return option, nil
+		}
+	}
+	return modelOption{}, fmt.Errorf("无效选择：%s", choice)
 }
 
 func needsRefresh(st *state) bool {
