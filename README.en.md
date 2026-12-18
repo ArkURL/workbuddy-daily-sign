@@ -74,7 +74,7 @@ while `wbbalance` shows the available balance.
 
 ## Multi-model reset check
 
-`wbmodel` is a standalone tool that checks 429 reset times for several models at once:
+`wbmodel` is a standalone tool: by default it lists available models, lets you pick one, then checks only that model across all accounts — no bulk queries.
 
 ``@bash
 go build -o wbmodel ./cmd/wbmodel

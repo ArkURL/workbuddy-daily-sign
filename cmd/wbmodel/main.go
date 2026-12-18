@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
@@ -43,9 +44,9 @@ type account struct {
 
 func main() {
 	store := flag.String("store", "", "账本路径（默认 ~/.config/workbuddy-daily-sign/accounts.json）")
-	models := flag.String("models", "", "逗号分隔的模型名；留空则自动从接口发现")
+	models := flag.String("models", "", "逗号分隔的模型名；留空则列出模型并交互式选择一个")
 	listModels := flag.Bool("list-models", false, "只列出各账号可用模型，不查重置时间")
-	limit := flag.Int("limit", 12, "自动发现时每个账号最多检查几个模型（0=不限）")
+	limit := flag.Int("limit", 12, "交互式列表最多显示几个模型（0=不限）")
 	filter := flag.String("name", "", "只查指定账号")
 	asJSON := flag.Bool("json", false, "输出 JSON")
 	flag.Parse()
@@ -76,6 +77,21 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels bool, limit in
 		return errors.New("账本里没有账号")
 	}
 
+	if len(explicit) == 0 && !listModels {
+		discovered := discoverAllModels(accounts)
+		if len(discovered) == 0 {
+			return errors.New("没有从接口发现可用模型，请用 --models 指定")
+		}
+		if limit > 0 && len(discovered) > limit {
+			discovered = discovered[:limit]
+		}
+		selected, err := promptSelect(discovered)
+		if err != nil {
+			return err
+		}
+		explicit = []string{selected}
+	}
+
 	cache := loadResetCache()
 	type pair struct {
 		Name  string `json:"name"`
@@ -98,23 +114,19 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels bool, limit in
 				changed = true
 			}
 		}
-		modelList := explicit
-		if len(modelList) == 0 || listModels {
+		if listModels {
 			discovered, err := discoverModels(st)
 			if err != nil {
-				modelList = []string{"发现失败：" + err.Error()}
+				fmt.Printf("%s: 发现失败：%s\n", acc.Name, err)
 			} else {
-				modelList = discovered
-				if limit > 0 && len(modelList) > limit && !listModels {
-					modelList = modelList[:limit]
+				if limit > 0 && len(discovered) > limit {
+					discovered = discovered[:limit]
 				}
+				fmt.Printf("%s: %s\n", acc.Name, strings.Join(discovered, ", "))
 			}
-		}
-		if listModels {
-			fmt.Printf("%s: %s\n", acc.Name, strings.Join(modelList, ", "))
 			continue
 		}
-		for _, model := range modelList {
+		for _, model := range explicit {
 			info := checkModelReset(st, model, cache)
 			pairs = append(pairs, pair{Name: acc.Name, Model: model, Info: info})
 		}
@@ -217,6 +229,51 @@ func get(url string, h http.Header) (int, []byte, error) {
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	return resp.StatusCode, body, err
+}
+
+func discoverAllModels(accounts []account) []string {
+	seen := map[string]bool{}
+	models := []string{}
+	for i := range accounts {
+		st := accounts[i].State
+		if st.Endpoint == "" {
+			st.Endpoint = defaultEndpoint
+		}
+		found, err := discoverModels(&st)
+		if err != nil {
+			continue
+		}
+		for _, id := range found {
+			if !seen[id] {
+				seen[id] = true
+				models = append(models, id)
+			}
+		}
+	}
+	return models
+}
+
+func promptSelect(models []string) (string, error) {
+	fmt.Fprintln(os.Stderr, "请选择要查询的模型：")
+	for i, model := range models {
+		fmt.Fprintf(os.Stderr, "%2d) %s\n", i+1, model)
+	}
+	fmt.Fprint(os.Stderr, "输入序号或模型名：")
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil && strings.TrimSpace(line) == "" {
+		return "", errors.New("无法读取选择")
+	}
+	choice := strings.TrimSpace(line)
+	if number, err := strconv.Atoi(choice); err == nil && number >= 1 && number <= len(models) {
+		return models[number-1], nil
+	}
+	for _, model := range models {
+		if model == choice {
+			return model, nil
+		}
+	}
+	return "", fmt.Errorf("无效选择：%s", choice)
 }
 
 func discoverModels(st *state) ([]string, error) {
