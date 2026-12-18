@@ -16,17 +16,18 @@ type modelsLoadedMsg struct {
 }
 
 type tuiModel struct {
-	accounts []account
-	spinner  spinner.Model
-	input    textinput.Model
-	models   []string
-	filtered []string
-	cursor   int
-	loading  bool
-	width    int
-	height   int
-	selected string
-	limit    int
+	accounts   []account
+	spinner    spinner.Model
+	input      textinput.Model
+	models     []string
+	filtered   []string
+	cursor     int
+	loading    bool
+	width      int
+	height     int
+	selected   string
+	limit      int
+	searchMode bool
 }
 
 func newTUIModel(accounts []account, limit int) tuiModel {
@@ -106,12 +107,32 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.models = m.models[:m.limit]
 		}
 		m.applyFilter()
-		return m, m.input.Focus()
+		return m, nil
 
 	case tea.KeyMsg:
+		if m.searchMode {
+			switch msg.String() {
+			case "esc":
+				m.searchMode = false
+				m.input.Blur()
+				return m, nil
+			case "enter":
+				if len(m.filtered) > 0 {
+					m.selected = m.filtered[m.cursor]
+					return m, tea.Quit
+				}
+			}
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(msg)
+			m.applyFilter()
+			return m, cmd
+		}
 		switch msg.String() {
-		case "ctrl+c", "esc", "q":
+		case "ctrl+c", "q":
 			return m, tea.Quit
+		case "/":
+			m.searchMode = true
+			return m, m.input.Focus()
 		case "enter":
 			if !m.loading && len(m.filtered) > 0 {
 				m.selected = m.filtered[m.cursor]
@@ -126,6 +147,7 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor++
 			}
 		}
+		return m, nil
 
 	case spinner.TickMsg:
 		var cmd tea.Cmd
@@ -162,13 +184,16 @@ func (m tuiModel) View() string {
 			Foreground(lipgloss.Color("86")).
 			Bold(true).
 			Render(m.spinner.View() + " 正在发现可用模型…")
-		return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center,
-			m.box().Render(content))
+		return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, content)
 	}
 
 	title := lipgloss.NewStyle().Foreground(lipgloss.Color("63")).Bold(true).
 		Render("WorkBuddy 模型选择")
-	inputView := lipgloss.NewStyle().Foreground(lipgloss.Color("86")).Render("搜索: ") + m.input.View()
+	searchHint := "按 / 搜索"
+	if m.searchMode {
+		searchHint = m.input.View()
+	}
+	inputView := lipgloss.NewStyle().Foreground(lipgloss.Color("86")).Render("搜索: ") + searchHint
 	separator := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).
 		Render("──────────────────────────────────────────────────")
 
@@ -202,7 +227,7 @@ func (m tuiModel) View() string {
 	}
 
 	footer := lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Render(
-		fmt.Sprintf("↑/↓ 或 j/k 移动 · Enter 确认 · q 退出 · 共 %d 个模型", len(m.filtered)))
+		fmt.Sprintf("↑/↓ 或 j/k 移动 · / 搜索 · Enter 确认 · q 退出 · 共 %d 个模型", len(m.filtered)))
 
 	content := title + "\n" + inputView + "\n" + separator + "\n" + lines + separator + "\n" + footer
 	return m.box().Render(content)
