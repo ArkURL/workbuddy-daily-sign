@@ -78,8 +78,9 @@ go build -ldflags="-s -w" -o wbbalance ./cmd/wbbalance
 
 ``@bash
 go build -o wbmodel ./cmd/wbmodel
-./wbmodel --models deepseek-v4.1-flash,glm-5.4
-./wbmodel --models deepseek-v4.1-flash --json
+./wbmodel                              # 交互选一个模型，只查它
+./wbmodel --list-models                # 只列模型
+./wbmodel --models deepseek-v4.1-flash # 跳过交互
 ``@
 
 余额查询只查积分；模型重置时间请用 `wbmodel`。国际版使用官方 CLI 身份头，短时间频繁查询可能被服务端断连，稍后重试即可。

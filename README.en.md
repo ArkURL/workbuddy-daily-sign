@@ -78,8 +78,9 @@ while `wbbalance` shows the available balance.
 
 ``@bash
 go build -o wbmodel ./cmd/wbmodel
-./wbmodel --models deepseek-v4.1-flash,glm-5.4
-./wbmodel --models deepseek-v4.1-flash --json
+./wbmodel                              # pick one model interactively
+./wbmodel --list-models                # list models only
+./wbmodel --models deepseek-v4.1-flash # skip the prompt
 ``@
 
 Balance query only reports credits; use `wbmodel` for model reset times. International accounts use official CLI identity headers; frequent checks may be disconnected by the server — retry later.
