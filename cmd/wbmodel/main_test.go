@@ -138,3 +138,16 @@ func TestParseResetTimeOffset(t *testing.T) {
 		t.Fatalf("parseResetTime(+08:00) = %v, want %v", got, want)
 	}
 }
+func TestToggleForceInSelect(t *testing.T) {
+	m := tuiModel{stage: "select", filtered: []string{"a"}}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
+	got, ok := next.(tuiModel)
+	if !ok || !got.force {
+		t.Fatal("f should enable force mode")
+	}
+	next, _ = got.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
+	got = next.(tuiModel)
+	if got.force {
+		t.Fatal("second f should disable force mode")
+	}
+}

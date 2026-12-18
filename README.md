@@ -74,13 +74,14 @@ go build -ldflags="-s -w" -o wbbalance ./cmd/wbbalance
 
 ## 多模型重置查询
 
-`wbmodel` 是独立工具（Go + Bubble Tea）：启动先显示加载动画，发现模型后用 TUI 列出让你选一个，然后在 TUI 内显示查询动画与结果表格，不会回到 CLI 输出，也不会批量查询。TUI 用 ↑/↓ 或 j/k 移动、按 `/` 进入搜索（Esc 退出搜索）、Enter 确认、q 退出；非终端环境回退为输入序号。
+`wbmodel` 是独立工具（Go + Bubble Tea）：启动先显示加载动画，发现模型后用 TUI 列出让你选一个，然后在 TUI 内显示查询动画与结果表格，不会回到 CLI 输出，也不会批量查询。TUI 用 ↑/↓ 或 j/k 移动、按 `/` 进入搜索（Esc 退出搜索）、`f` 切换强制真实请求、Enter 确认、q 退出；非终端环境回退为输入序号。
 
 ``@bash
 go build -o wbmodel ./cmd/wbmodel
 ./wbmodel                              # 交互选一个模型，只查它
 ./wbmodel --list-models                # 只列模型
 ./wbmodel --models deepseek-v4.1-flash # 跳过交互
+./wbmodel --models deepseek-v4.1-flash --force # 忽略日志，强制真实请求
 ``@
 
 余额查询只查积分；模型重置时间请用 `wbmodel`。国际版使用官方 CLI 身份头，短时间频繁查询可能被服务端断连，稍后重试即可。

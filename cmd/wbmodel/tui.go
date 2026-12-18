@@ -46,6 +46,7 @@ type tuiModel struct {
 	limit      int
 	searchMode bool
 	filterName string
+	force      bool
 	cache      map[string]int64
 	results    []queryResult
 	progress   int
@@ -53,7 +54,7 @@ type tuiModel struct {
 	stream     <-chan queryProgressMsg
 }
 
-func newTUIModel(accounts []account, limit int, filterName string) tuiModel {
+func newTUIModel(accounts []account, limit int, filterName string, force bool) tuiModel {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("205"))
@@ -70,6 +71,7 @@ func newTUIModel(accounts []account, limit int, filterName string) tuiModel {
 		height:     24,
 		limit:      limit,
 		filterName: filterName,
+		force:      force,
 		cache:      loadResetCache(),
 	}
 }
@@ -122,7 +124,7 @@ func (m tuiModel) startQueries() tea.Msg {
 			if needsRefresh(st) && st.RefreshToken != "" {
 				_ = refresh(st)
 			}
-			info := checkModelReset(st, m.selected, m.cache)
+			info := checkModelReset(st, m.selected, m.cache, m.force)
 			ch <- queryProgressMsg{
 				index:  n + 1,
 				total:  total,
@@ -249,6 +251,8 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "/":
 			m.searchMode = true
 			return m, m.input.Focus()
+		case "f":
+			m.force = !m.force
 		case "enter":
 			if len(m.filtered) > 0 {
 				m.selected = m.filtered[m.cursor]
@@ -302,8 +306,12 @@ func (m tuiModel) View() string {
 		return m.loadingView(fmt.Sprintf("正在查询第 %d/%d 个账号…", step, m.total))
 	}
 	if m.stage == "result" {
+		titleText := "查询结果"
+		if m.force {
+			titleText += "  [强制真实请求]"
+		}
 		title := lipgloss.NewStyle().Foreground(lipgloss.Color("63")).Bold(true).
-			Render("查询结果")
+			Render(titleText)
 		model := lipgloss.NewStyle().Foreground(lipgloss.Color("86")).Render("模型: " + m.selected)
 		separator := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).
 			Render("──────────────────────────────────────────────────")
@@ -321,8 +329,12 @@ func (m tuiModel) View() string {
 		return m.box().Render(content)
 	}
 
+	titleText := "WorkBuddy 模型选择"
+	if m.force {
+		titleText += "  [强制真实请求]"
+	}
 	title := lipgloss.NewStyle().Foreground(lipgloss.Color("63")).Bold(true).
-		Render("WorkBuddy 模型选择")
+		Render(titleText)
 	searchHint := "按 / 搜索"
 	if m.searchMode {
 		searchHint = m.input.View()
@@ -361,7 +373,7 @@ func (m tuiModel) View() string {
 	}
 
 	footer := lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Render(
-		fmt.Sprintf("↑/↓ 或 j/k 移动 · / 搜索 · Enter 确认 · q 退出 · 共 %d 个模型", len(m.filtered)))
+		fmt.Sprintf("↑/↓ 或 j/k 移动 · / 搜索 · f 强制请求 · Enter 确认 · q 退出 · 共 %d 个模型", len(m.filtered)))
 
 	content := title + "\n" + inputView + "\n" + separator + "\n" + lines + separator + "\n" + footer
 	return m.box().Render(content)
@@ -372,11 +384,11 @@ func isTerminal(fd uintptr) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-func runModelTUI(accounts []account, limit int, filterName string) error {
+func runModelTUI(accounts []account, limit int, filterName string, force bool) error {
 	if !isTerminal(os.Stdin.Fd()) {
 		return errors.New("TUI 需要终端；脚本中请使用 --models")
 	}
-	program := tea.NewProgram(newTUIModel(accounts, limit, filterName), tea.WithAltScreen())
+	program := tea.NewProgram(newTUIModel(accounts, limit, filterName, force), tea.WithAltScreen())
 	_, err := program.Run()
 	return err
 }

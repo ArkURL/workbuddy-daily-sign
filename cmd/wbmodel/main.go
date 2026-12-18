@@ -50,15 +50,16 @@ func main() {
 	limit := flag.Int("limit", 12, "交互式列表最多显示几个模型（0=不限）")
 	filter := flag.String("name", "", "只查指定账号")
 	asJSON := flag.Bool("json", false, "输出 JSON")
+	force := flag.Bool("force", false, "忽略本地日志，强制发送真实请求")
 	flag.Parse()
 
-	if err := run(*store, *models, *filter, *asJSON, *listModels, *limit); err != nil {
+	if err := run(*store, *models, *filter, *asJSON, *listModels, *force, *limit); err != nil {
 		fmt.Fprintln(os.Stderr, "wbmodel:", err)
 		os.Exit(1)
 	}
 }
 
-func run(storeFlag, modelsFlag, filter string, asJSON, listModels bool, limit int) error {
+func run(storeFlag, modelsFlag, filter string, asJSON, listModels, force bool, limit int) error {
 	explicit := []string{}
 	for _, item := range strings.Split(modelsFlag, ",") {
 		if name := strings.TrimSpace(item); name != "" {
@@ -83,7 +84,7 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels bool, limit in
 			return errors.New("--json 需要配合 --models 指定模型")
 		}
 		if isTerminal(os.Stdin.Fd()) {
-			if err := runModelTUI(accounts, limit, filter); err != nil {
+			if err := runModelTUI(accounts, limit, filter, force); err != nil {
 				return err
 			}
 			if !fromEnv && path != "" {
@@ -140,7 +141,7 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels bool, limit in
 			continue
 		}
 		for _, model := range explicit {
-			info := checkModelReset(st, model, cache)
+			info := checkModelReset(st, model, cache, force)
 			pairs = append(pairs, pair{Name: acc.Name, Model: model, Info: info})
 		}
 	}
@@ -540,7 +541,12 @@ func doChatRequest(url string, payload []byte, h http.Header) (int, []byte, erro
 	return 0, nil, lastErr
 }
 
-func checkModelReset(st *state, model string, cache map[string]int64) string {
+func checkModelReset(st *state, model string, cache map[string]int64, force bool) string {
+	// 先复用本地客户端日志里的 429 重置记录；--force 或没有有效记录才发真实请求
+	if info, ok := logResetInfo(st.UID, model, force); ok {
+		return info
+	}
+
 	intl := strings.Contains(st.Domain, ".ai") || strings.Contains(st.Endpoint, ".ai")
 	messages := []map[string]string{{"role": "user", "content": "hi"}}
 	bodyMap := map[string]interface{}{
