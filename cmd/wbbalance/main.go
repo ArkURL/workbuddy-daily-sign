@@ -95,7 +95,7 @@ func main() {
 	filter := flag.String("name", "", "只查询指定账号（name 字段）")
 	asJSON := flag.Bool("json", false, "输出 JSON 而不是表格")
 	verbose := flag.Bool("verbose", false, "显示每个积分包的明细")
-	model := flag.String("model", "", "检查该模型的 429 重置时间（发 1 token 的极小请求）")
+	model := flag.String("model", "deepseek-v4.1-flash", "检查该模型的 429 重置时间（发 1 token 的极小请求）；传空字符串可关闭")
 	flag.Parse()
 
 	if err := run(*store, *filter, *asJSON, *verbose, *model); err != nil {

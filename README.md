@@ -76,6 +76,19 @@ go build -ldflags="-s -w" -o wbbalance ./cmd/wbbalance
 `WORKBUDDY_ACCOUNTS_FILE` 覆盖。签到状态里的 `total_credits` 是累计签到积分，
 `wbbalance` 显示的是当前可用余额。
 
+## 多模型重置查询
+
+`wbmodel` 是独立工具，可一次查多个模型的 429 重置时间：
+
+``@bash
+go build -o wbmodel ./cmd/wbmodel
+./wbmodel --models deepseek-v4.1-flash,glm-5.4
+./wbmodel --models deepseek-v4.1-flash --json
+``@
+
+`wbbalance` 默认保留 deepseek-v4.1-flash 的重置列；传 `--model ""` 可关闭。
+两个工具共用 `~/.config/workbuddy-daily-sign/model-reset.json` 缓存。
+
 ## 凭据
 
 Secret `WORKBUDDY_ACCOUNTS` 是数组，旧的 `WORKBUDDY_AUTH` 兼容作兜底：
@@ -100,6 +113,7 @@ Secret `WORKBUDDY_ACCOUNTS` 是数组，旧的 `WORKBUDDY_AUTH` 兼容作兜底�
 wb_signin.py                    签到 / 旅行客户端
 tools/extract_local.py          凭据导出与本地账本
 cmd/wbbalance/main.go           余额查询
+cmd/wbmodel/main.go             多模型重置查询
 .github/workflows/signin.yml    每日签到
 .github/workflows/travel.yml    Buddy 旅行
 .github/workflows/keepalive.yml 仓库保活

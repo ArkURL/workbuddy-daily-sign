@@ -77,6 +77,19 @@ Reads `~/.config/workbuddy-daily-sign/accounts.json` (mode 600) by default; over
 `WORKBUDDY_ACCOUNTS_FILE`. Note: `total_credits` in check-in status is cumulative check-in credits,
 while `wbbalance` shows the available balance.
 
+## Multi-model reset check
+
+`wbmodel` is a standalone tool that checks 429 reset times for several models at once:
+
+``@bash
+go build -o wbmodel ./cmd/wbmodel
+./wbmodel --models deepseek-v4.1-flash,glm-5.4
+./wbmodel --models deepseek-v4.1-flash --json
+``@
+
+`wbbalance` keeps the deepseek-v4.1-flash reset column by default; pass `--model ""` to disable it.
+Both tools share the `~/.config/workbuddy-daily-sign/model-reset.json` cache.
+
 ## Credentials
 
 Secret `WORKBUDDY_ACCOUNTS` is an array; the legacy `WORKBUDDY_AUTH` remains as fallback:
@@ -101,6 +114,7 @@ Key `state` fields: `uid`, `accessToken`, `refreshToken`, `accessExpiresAt`, `re
 wb_signin.py                    check-in / travel client
 tools/extract_local.py          credential export and local store
 cmd/wbbalance/main.go           balance query
+cmd/wbmodel/main.go             multi-model reset check
 .github/workflows/signin.yml    daily check-in
 .github/workflows/travel.yml    Buddy travel
 .github/workflows/keepalive.yml repo keep-alive
