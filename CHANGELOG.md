@@ -1,5 +1,20 @@
 # 更新日志
 
+## [1.0.2] - 2026-12-18
+
+### 变更
+
+- `wbbalance` 只保留积分查询，移除模型重置时间功能；该功能统一由 `wbmodel` 提供
+
+### 新增
+
+- `wbmodel` 自动从客户端接口发现可用模型，支持 `--list-models`、`--limit`、`--json`
+- 国际版账号使用官方 CLI 身份头（Agent / IDE / Conversation / stainless / trace 头族）与 system 首消息，支持查询 429 重置时间
+
+### 修复
+
+- 国际版聊天请求从 400 `request illegal` 改为正常返回
+
 ## [1.0.1] - 2026-12-18
 
 ### 修复
