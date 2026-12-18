@@ -74,7 +74,7 @@ while `wbbalance` shows the available balance.
 
 ## Multi-model reset check
 
-`wbmodel` is a standalone tool (Go + Bubble Tea): it shows a loading spinner first, then opens a TUI to pick one model, then checks only that model across all accounts — no bulk queries. Use ↑/↓ or j/k to move, press `/` to search (Esc leaves search), Enter to confirm, q to quit; non-terminal environments fall back to a numbered prompt.
+`wbmodel` is a standalone tool (Go + Bubble Tea): it shows a loading spinner first, then opens a TUI to pick one model, shows the query spinner and result table inside the same TUI — no CLI output afterwards, no bulk queries. Use ↑/↓ or j/k to move, press `/` to search (Esc leaves search), Enter to confirm, q to quit; non-terminal environments fall back to a numbered prompt.
 
 ``@bash
 go build -o wbmodel ./cmd/wbmodel

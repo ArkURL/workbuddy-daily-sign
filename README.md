@@ -74,7 +74,7 @@ go build -ldflags="-s -w" -o wbbalance ./cmd/wbbalance
 
 ## 多模型重置查询
 
-`wbmodel` 是独立工具（Go + Bubble Tea）：启动先显示加载动画，发现模型后用 TUI 列出让你选一个，然后只查这一个模型在所有账号的可用性与重置时间，不会批量查询。TUI 用 ↑/↓ 或 j/k 移动、按 `/` 进入搜索（Esc 退出搜索）、Enter 确认、q 退出；非终端环境回退为输入序号。
+`wbmodel` 是独立工具（Go + Bubble Tea）：启动先显示加载动画，发现模型后用 TUI 列出让你选一个，然后在 TUI 内显示查询动画与结果表格，不会回到 CLI 输出，也不会批量查询。TUI 用 ↑/↓ 或 j/k 移动、按 `/` 进入搜索（Esc 退出搜索）、Enter 确认、q 退出；非终端环境回退为输入序号。
 
 ``@bash
 go build -o wbmodel ./cmd/wbmodel

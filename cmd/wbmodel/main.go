@@ -78,20 +78,23 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels bool, limit in
 	}
 
 	if len(explicit) == 0 && !listModels {
-		var selected string
-		var err error
 		if isTerminal(os.Stdin.Fd()) {
-			selected, err = selectModelTUI(accounts, limit)
-		} else {
-			discovered := discoverAllModels(accounts)
-			if len(discovered) == 0 {
-				return errors.New("没有从接口发现可用模型，请用 --models 指定")
+			if err := runModelTUI(accounts, limit, filter); err != nil {
+				return err
 			}
-			if limit > 0 && len(discovered) > limit {
-				discovered = discovered[:limit]
+			if !fromEnv && path != "" {
+				_ = saveAccounts(path, accounts)
 			}
-			selected, err = promptSelect(discovered)
+			return nil
 		}
+		discovered := discoverAllModels(accounts)
+		if len(discovered) == 0 {
+			return errors.New("没有从接口发现可用模型，请用 --models 指定")
+		}
+		if limit > 0 && len(discovered) > limit {
+			discovered = discovered[:limit]
+		}
+		selected, err := promptSelect(discovered)
 		if err != nil {
 			return err
 		}
