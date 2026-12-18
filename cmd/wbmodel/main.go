@@ -78,18 +78,18 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels bool, limit in
 	}
 
 	if len(explicit) == 0 && !listModels {
-		discovered := discoverAllModels(accounts)
-		if len(discovered) == 0 {
-			return errors.New("没有从接口发现可用模型，请用 --models 指定")
-		}
-		if limit > 0 && len(discovered) > limit {
-			discovered = discovered[:limit]
-		}
 		var selected string
 		var err error
 		if isTerminal(os.Stdin.Fd()) {
-			selected, err = selectModelTUI(discovered)
+			selected, err = selectModelTUI(accounts, limit)
 		} else {
+			discovered := discoverAllModels(accounts)
+			if len(discovered) == 0 {
+				return errors.New("没有从接口发现可用模型，请用 --models 指定")
+			}
+			if limit > 0 && len(discovered) > limit {
+				discovered = discovered[:limit]
+			}
 			selected, err = promptSelect(discovered)
 		}
 		if err != nil {
@@ -240,20 +240,32 @@ func get(url string, h http.Header) (int, []byte, error) {
 func discoverAllModels(accounts []account) []string {
 	seen := map[string]bool{}
 	models := []string{}
+	realms := map[string]bool{}
 	for i := range accounts {
 		st := accounts[i].State
 		if st.Endpoint == "" {
 			st.Endpoint = defaultEndpoint
 		}
+		realm := "cn"
+		if strings.Contains(st.Domain, ".ai") || strings.Contains(st.Endpoint, ".ai") {
+			realm = "intl"
+		}
+		if realms[realm] {
+			continue
+		}
 		found, err := discoverModels(&st)
 		if err != nil {
 			continue
 		}
+		realms[realm] = true
 		for _, id := range found {
 			if !seen[id] {
 				seen[id] = true
 				models = append(models, id)
 			}
+		}
+		if len(realms) == 2 {
+			break
 		}
 	}
 	return models

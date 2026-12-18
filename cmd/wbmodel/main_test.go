@@ -19,3 +19,16 @@ func TestParseResetTime(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyFilter(t *testing.T) {
+	m := tuiModel{models: []string{"alpha", "beta", "deepseek-v4.1-flash"}}
+	m.applyFilter()
+	if len(m.filtered) != 3 {
+		t.Fatalf("empty filter: got %d, want 3", len(m.filtered))
+	}
+	m.input.SetValue("deepseek")
+	m.applyFilter()
+	if len(m.filtered) != 1 || m.filtered[0] != "deepseek-v4.1-flash" {
+		t.Fatalf("filtered: got %v", m.filtered)
+	}
+}
