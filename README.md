@@ -74,7 +74,7 @@ go build -ldflags="-s -w" -o wbbalance ./cmd/wbbalance
 
 ## 多模型重置查询
 
-`wbmodel` 是独立工具：默认列出可用模型让你选一个，然后只查这一个模型在所有账号的可用性与重置时间，不会批量查询。
+`wbmodel` 是独立工具：默认用 TUI 列出可用模型让你选一个，然后只查这一个模型在所有账号的可用性与重置时间，不会批量查询。TUI 用 ↑/↓ 或 j/k 移动、输入关键字过滤、Enter 确认、q 退出；非终端环境回退为输入序号。
 
 ``@bash
 go build -o wbmodel ./cmd/wbmodel

@@ -85,7 +85,13 @@ func run(storeFlag, modelsFlag, filter string, asJSON, listModels bool, limit in
 		if limit > 0 && len(discovered) > limit {
 			discovered = discovered[:limit]
 		}
-		selected, err := promptSelect(discovered)
+		var selected string
+		var err error
+		if isTerminal(os.Stdin.Fd()) {
+			selected, err = selectModelTUI(discovered)
+		} else {
+			selected, err = promptSelect(discovered)
+		}
 		if err != nil {
 			return err
 		}

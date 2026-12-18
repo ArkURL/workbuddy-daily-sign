@@ -74,7 +74,7 @@ while `wbbalance` shows the available balance.
 
 ## Multi-model reset check
 
-`wbmodel` is a standalone tool: by default it lists available models, lets you pick one, then checks only that model across all accounts — no bulk queries.
+`wbmodel` is a standalone tool: by default it opens a TUI to pick one model, then checks only that model across all accounts — no bulk queries. Use ↑/↓ or j/k to move, type to filter, Enter to confirm, q to quit; non-terminal environments fall back to a numbered prompt.
 
 ``@bash
 go build -o wbmodel ./cmd/wbmodel
