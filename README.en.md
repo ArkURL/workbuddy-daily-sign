@@ -82,7 +82,7 @@ go build -o wbmodel ./cmd/wbmodel
 ./wbmodel --models deepseek-v4.1-flash --json
 ``@
 
-Balance query only reports credits; use `wbmodel` for model reset times.
+Balance query only reports credits; use `wbmodel` for model reset times. International accounts use official CLI identity headers; frequent checks may be disconnected by the server — retry later.
 
 ## Credentials
 

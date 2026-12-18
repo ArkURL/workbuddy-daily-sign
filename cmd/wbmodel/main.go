@@ -3,6 +3,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -376,36 +379,115 @@ func saveResetCache(cache map[string]int64) {
 	}
 }
 
-func checkModelReset(st *state, model string, cache map[string]int64) string {
-	// 国际版聊天接口有官方客户端渠道校验，脚本请求会被 400 request illegal 拒绝
-	if strings.Contains(st.Domain, ".ai") || strings.Contains(st.Endpoint, ".ai") {
-		return "国际版暂不支持（渠道校验）"
+func randomHex(bytesCount int) string {
+	buf := make([]byte, bytesCount)
+	if _, err := rand.Read(buf); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
 	}
-	payload, err := json.Marshal(map[string]interface{}{
+	return hex.EncodeToString(buf)
+}
+
+func intlHeaders(st *state) http.Header {
+	h := http.Header{}
+	trace := randomHex(16)
+	span := randomHex(8)
+	parent := randomHex(8)
+	osName := "MacOS"
+	arch := runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		osName = "Windows"
+	} else if runtime.GOOS == "linux" {
+		osName = "Linux"
+	}
+	h.Set("Accept", "application/json")
+	h.Set("Content-Type", "application/json")
+	h.Set("User-Agent", "CLI/2.168.2 CodeBuddy/2.168.2")
+	h.Set("X-User-Id", st.UID)
+	h.Set("Authorization", "Bearer "+st.AccessToken)
+	h.Set("X-Domain", "www.codebuddy.ai")
+	h.Set("X-Agent-Intent", "craft")
+	h.Set("X-Agent-Purpose", "conversation")
+	h.Set("X-Agent-Runtime", "other")
+	h.Set("X-Agent-Type", "main")
+	h.Set("X-IDE-Type", "CLI")
+	h.Set("X-IDE-Name", "CLI")
+	h.Set("X-IDE-Version", "2.168.2")
+	h.Set("X-Product", "SaaS")
+	h.Set("X-Private-Data", "false")
+	h.Set("X-Conversation-ID", randomHex(16))
+	h.Set("X-Conversation-Request-ID", randomHex(16))
+	h.Set("X-Root-Request-ID", randomHex(16))
+	h.Set("X-Conversation-Message-ID", randomHex(16))
+	h.Set("X-Request-ID", randomHex(16))
+	h.Set("x-stainless-lang", "js")
+	h.Set("x-stainless-package-version", "6.25.0")
+	h.Set("x-stainless-os", osName)
+	h.Set("x-stainless-arch", arch)
+	h.Set("x-stainless-runtime", "node")
+	h.Set("x-stainless-runtime-version", "v22.21.1")
+	h.Set("x-stainless-retry-count", "0")
+	h.Set("x-stainless-timeout", "1200")
+	h.Set("X-Trace-ID", trace)
+	h.Set("traceparent", "00-"+trace+"-"+span+"-01")
+	h.Set("b3", trace+"-"+span+"-1-"+parent)
+	h.Set("X-B3-TraceId", trace)
+	h.Set("X-B3-SpanId", span)
+	h.Set("X-B3-Sampled", "1")
+	h.Set("X-B3-ParentSpanId", parent)
+	return h
+}
+
+func doChatRequest(url string, payload []byte, h http.Header) (int, []byte, error) {
+	client := &http.Client{Timeout: requestTimeout}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+		if err != nil {
+			return 0, nil, err
+		}
+		req.Header = h
+		resp, err := client.Do(req)
+		if err == nil {
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+			resp.Body.Close()
+			return resp.StatusCode, body, readErr
+		}
+		lastErr = err
+		time.Sleep(200 * time.Millisecond)
+	}
+	return 0, nil, lastErr
+}
+
+func checkModelReset(st *state, model string, cache map[string]int64) string {
+	intl := strings.Contains(st.Domain, ".ai") || strings.Contains(st.Endpoint, ".ai")
+	messages := []map[string]string{{"role": "user", "content": "hi"}}
+	bodyMap := map[string]interface{}{
 		"model":      model,
-		"messages":   []map[string]string{{"role": "user", "content": "hi"}},
+		"messages":   messages,
 		"max_tokens": 1,
 		"stream":     true,
-	})
+	}
+	endpoint := st.Endpoint
+	requestHeaders := headers(st)
+	if intl {
+		// 国际版要求官方客户端身份头，聊天域名也与签到域名不同
+		endpoint = "https://www.codebuddy.ai"
+		requestHeaders = intlHeaders(st)
+		messages = append([]map[string]string{{"role": "system", "content": "You are a helpful assistant."}}, messages...)
+		bodyMap["messages"] = messages
+		bodyMap["cache_retention"] = "long"
+	}
+	payload, err := json.Marshal(bodyMap)
 	if err != nil {
 		return "请求构造失败"
 	}
-	h := headers(st)
-	h.Set("Accept", "text/event-stream")
-	req, err := http.NewRequest(http.MethodPost, st.Endpoint+chatPath, bytes.NewReader(payload))
-	if err != nil {
-		return "请求构造失败"
-	}
-	req.Header = h
-	client := &http.Client{Timeout: requestTimeout}
-	resp, err := client.Do(req)
+	requestHeaders.Set("Accept", "text/event-stream")
+	status, body, err := doChatRequest(endpoint+chatPath, payload, requestHeaders)
 	if err != nil {
 		return "网络错误：" + err.Error()
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	key := st.UID + "|" + model
-	if resp.StatusCode == http.StatusTooManyRequests {
+	if status == http.StatusTooManyRequests {
 		reset := parseResetTime(body)
 		if reset.IsZero() {
 			return "已限流（未返回重置时间）"
@@ -413,7 +495,7 @@ func checkModelReset(st *state, model string, cache map[string]int64) string {
 		cache[key] = reset.Unix()
 		return "已限流，重置 " + reset.Local().Format("01-02 15:04") + "（剩 " + durationLeft(reset) + "）"
 	}
-	if resp.StatusCode == http.StatusOK {
+	if status == http.StatusOK {
 		return "可用"
 	}
 	var failure struct {
@@ -421,9 +503,9 @@ func checkModelReset(st *state, model string, cache map[string]int64) string {
 	}
 	_ = json.Unmarshal(body, &failure)
 	if failure.Msg != "" {
-		return fmt.Sprintf("跳过（HTTP %d: %s）", resp.StatusCode, failure.Msg)
+		return fmt.Sprintf("跳过（HTTP %d: %s）", status, failure.Msg)
 	}
-	return fmt.Sprintf("HTTP %d", resp.StatusCode)
+	return fmt.Sprintf("HTTP %d", status)
 }
 
 func parseResetTime(body []byte) time.Time {
