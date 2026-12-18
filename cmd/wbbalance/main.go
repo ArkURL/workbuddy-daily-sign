@@ -68,13 +68,12 @@ type apiResponse struct {
 }
 
 type result struct {
-	Name       string  `json:"name"`
-	UID        string  `json:"uid"`
-	Balance    float64 `json:"balance"`
-	Total      float64 `json:"total"`
-	Packages   int     `json:"packages"`
-	ModelReset string  `json:"model_reset,omitempty"`
-	Error      string  `json:"error,omitempty"`
+	Name     string  `json:"name"`
+	UID      string  `json:"uid"`
+	Balance  float64 `json:"balance"`
+	Total    float64 `json:"total"`
+	Packages int     `json:"packages"`
+	Error    string  `json:"error,omitempty"`
 }
 
 type detail struct {
@@ -95,16 +94,15 @@ func main() {
 	filter := flag.String("name", "", "只查询指定账号（name 字段）")
 	asJSON := flag.Bool("json", false, "输出 JSON 而不是表格")
 	verbose := flag.Bool("verbose", false, "显示每个积分包的明细")
-	model := flag.String("model", "deepseek-v4.1-flash", "检查该模型的 429 重置时间（发 1 token 的极小请求）；传空字符串可关闭")
 	flag.Parse()
 
-	if err := run(*store, *filter, *asJSON, *verbose, *model); err != nil {
+	if err := run(*store, *filter, *asJSON, *verbose); err != nil {
 		fmt.Fprintln(os.Stderr, "wbbalance:", err)
 		os.Exit(1)
 	}
 }
 
-func run(storeFlag, filter string, asJSON, verbose bool, model string) error {
+func run(storeFlag, filter string, asJSON, verbose bool) error {
 	path, fromEnv, err := resolveStore(storeFlag)
 	if err != nil {
 		return err
@@ -120,11 +118,6 @@ func run(storeFlag, filter string, asJSON, verbose bool, model string) error {
 	changed := false
 	results := make([]result, 0, len(accounts))
 	details := make([]detail, 0, len(accounts))
-	resets := make([][]string, 0, len(accounts))
-	resetCache := map[string]int64{}
-	if model != "" {
-		resetCache = loadResetCache()
-	}
 	for i := range accounts {
 		acc := &accounts[i]
 		if filter != "" && acc.Name != filter {
@@ -166,10 +159,6 @@ func run(storeFlag, filter string, asJSON, verbose bool, model string) error {
 			Total:    sumTotal(sum.Packages),
 			Packages: len(sum.Packages),
 		}
-		if model != "" {
-			entry.ModelReset = checkModelReset(st, model, resetCache)
-			resets = append(resets, []string{acc.Name, entry.ModelReset})
-		}
 		results = append(results, entry)
 		if verbose {
 			rows := make([][]string, 0, len(sum.Packages))
@@ -207,11 +196,6 @@ func run(storeFlag, filter string, asJSON, verbose bool, model string) error {
 	for _, d := range details {
 		fmt.Printf("\n[%s]\n", d.Name)
 		printTable([]string{"积分包", "剩余", "已用", "额度"}, d.Rows, []bool{false, true, true, true})
-	}
-	if model != "" {
-		fmt.Printf("\n模型重置（%s）\n", model)
-		printTable([]string{"账号", "状态"}, resets, []bool{false, false})
-		saveResetCache(resetCache)
 	}
 	if failed {
 		os.Exit(1)
@@ -450,169 +434,6 @@ func displayWidth(text string) int {
 		}
 	}
 	return width
-}
-
-func resetCachePath() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "model-reset.json"
-	}
-	return filepath.Join(home, ".config", "workbuddy-daily-sign", "model-reset.json")
-}
-
-func loadResetCache() map[string]int64 {
-	result := map[string]int64{}
-	raw, err := os.ReadFile(resetCachePath())
-	if err != nil {
-		return result
-	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return map[string]int64{}
-	}
-	return result
-}
-
-func saveResetCache(cache map[string]int64) {
-	raw, err := json.MarshalIndent(cache, "", "  ")
-	if err != nil {
-		return
-	}
-	path := resetCachePath()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0600); err != nil {
-		return
-	}
-	os.Rename(tmp, path)
-}
-
-func parseResetTime(body []byte) time.Time {
-	var obj map[string]interface{}
-	if json.Unmarshal(body, &obj) == nil {
-		for _, key := range []string{"resetTime", "reset_time", "resetAt"} {
-			if value, ok := obj[key]; ok {
-				if parsed := toResetTime(value); !parsed.IsZero() {
-					return parsed
-				}
-			}
-		}
-		if data, ok := obj["data"].(map[string]interface{}); ok {
-			for _, key := range []string{"resetTime", "reset_time", "resetAt"} {
-				if value, ok := data[key]; ok {
-					if parsed := toResetTime(value); !parsed.IsZero() {
-						return parsed
-					}
-				}
-			}
-		}
-	}
-	text := string(body)
-	for _, key := range []string{"resetTime", "reset_time"} {
-		index := strings.Index(text, key)
-		if index < 0 {
-			continue
-		}
-		fragment := text[index:]
-		if colon := strings.Index(fragment, ":"); colon >= 0 {
-			fragment = strings.TrimSpace(fragment[colon+1:])
-			end := strings.IndexAny(fragment, ",}<")
-			if end > 0 {
-				fragment = fragment[:end]
-			}
-			fragment = strings.Trim(fragment, "\" ")
-			if number, err := strconv.ParseInt(fragment, 10, 64); err == nil {
-				return epochToTime(number)
-			}
-		}
-	}
-	return time.Time{}
-}
-
-func toResetTime(value interface{}) time.Time {
-	switch v := value.(type) {
-	case float64:
-		return epochToTime(int64(v))
-	case string:
-		if number, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
-			return epochToTime(number)
-		}
-		for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05"} {
-			if parsed, err := time.Parse(layout, strings.TrimSpace(v)); err == nil {
-				return parsed
-			}
-		}
-	}
-	return time.Time{}
-}
-
-func epochToTime(number int64) time.Time {
-	if number > 1e12 {
-		return time.UnixMilli(number)
-	}
-	return time.Unix(number, 0)
-}
-
-func durationLeft(target time.Time) string {
-	left := time.Until(target)
-	if left <= 0 {
-		return "已过期"
-	}
-	if left < time.Hour {
-		return fmt.Sprintf("%d 分钟", int(left.Minutes()))
-	}
-	return fmt.Sprintf("%.1f 小时", left.Hours())
-}
-
-func checkModelReset(st *state, model string, cache map[string]int64) string {
-	// 国际版聊天接口有官方客户端渠道校验，脚本请求会被 400 request illegal 拒绝
-	if strings.Contains(st.Domain, ".ai") || strings.Contains(st.Endpoint, ".ai") {
-		return "国际版暂不支持（渠道校验）"
-	}
-	payload, err := json.Marshal(map[string]interface{}{
-		"model":      model,
-		"messages":   []map[string]string{{"role": "user", "content": "hi"}},
-		"max_tokens": 1,
-		"stream":     true,
-	})
-	if err != nil {
-		return "请求构造失败"
-	}
-	headers := headers(st, nil)
-	headers.Set("Accept", "text/event-stream")
-	req, err := http.NewRequest(http.MethodPost, st.Endpoint+"/v2/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return "请求构造失败"
-	}
-	req.Header = headers
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "网络错误：" + err.Error()
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
-	key := st.UID + "|" + model
-	if resp.StatusCode == http.StatusTooManyRequests {
-		reset := parseResetTime(body)
-		if reset.IsZero() {
-			return "已限流（未返回重置时间）"
-		}
-		cache[key] = reset.Unix()
-		return "已限流，重置 " + reset.Local().Format("01-02 15:04") + "（剩 " + durationLeft(reset) + "）"
-	}
-	if resp.StatusCode == http.StatusOK {
-		return "可用"
-	}
-	var failure struct {
-		Msg string `json:"msg"`
-	}
-	_ = json.Unmarshal(body, &failure)
-	if failure.Msg != "" {
-		return fmt.Sprintf("跳过（HTTP %d: %s）", resp.StatusCode, failure.Msg)
-	}
-	return fmt.Sprintf("HTTP %d", resp.StatusCode)
 }
 
 func printTable(headers []string, rows [][]string, right []bool) {
