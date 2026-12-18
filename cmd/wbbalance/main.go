@@ -566,6 +566,10 @@ func durationLeft(target time.Time) string {
 }
 
 func checkModelReset(st *state, model string, cache map[string]int64) string {
+	// 国际版聊天接口有官方客户端渠道校验，脚本请求会被 400 request illegal 拒绝
+	if strings.Contains(st.Domain, ".ai") || strings.Contains(st.Endpoint, ".ai") {
+		return "国际版暂不支持（渠道校验）"
+	}
 	payload, err := json.Marshal(map[string]interface{}{
 		"model":      model,
 		"messages":   []map[string]string{{"role": "user", "content": "hi"}},
