@@ -99,6 +99,8 @@ Secret `WORKBUDDY_ACCOUNTS` is an array; the legacy `WORKBUDDY_AUTH` remains as 
 Key `state` fields: `uid`, `accessToken`, `refreshToken`, `accessExpiresAt`, `refreshExpiresAt`,
 `domain`, `endpoint` (`https://www.workbuddy.ai` for international accounts).
 
+After logging in on the web, see the [credential sync guide](docs/auth-sync.md).
+
 ## FAQ
 
 - **Do multiple tokens earn more?** No. Claims are per uid — two tokens for one uid earn only once. Check with `--list` / `doctor`.
@@ -111,6 +113,7 @@ Key `state` fields: `uid`, `accessToken`, `refreshToken`, `accessExpiresAt`, `re
 ```
 wb_signin.py                    check-in / travel client
 tools/extract_local.py          credential export and local store
+tools/sync_auth.py              sync latest credentials to Secret after web login
 cmd/wbbalance/main.go           balance query
 cmd/wbmodel/main.go             multi-model reset check
 .github/workflows/signin.yml    daily check-in

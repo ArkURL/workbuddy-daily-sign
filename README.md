@@ -99,6 +99,8 @@ Secret `WORKBUDDY_ACCOUNTS` 是数组，旧的 `WORKBUDDY_AUTH` 兼容作兜底�
 `state` 关键字段：`uid`、`accessToken`、`refreshToken`、`accessExpiresAt`、
 `refreshExpiresAt`、`domain`、`endpoint`（国际版为 `https://www.workbuddy.ai`）。
 
+网页端重新登录后需要同步凭据，见 [凭据同步手册](docs/auth-sync.md)。
+
 ## 常见问题
 
 - **多个 token 能多领吗？** 不能。签到按 uid 计，同账号不同客户端只领一份；用 `--list` / `doctor` 核对。
@@ -111,6 +113,7 @@ Secret `WORKBUDDY_ACCOUNTS` 是数组，旧的 `WORKBUDDY_AUTH` 兼容作兜底�
 ```
 wb_signin.py                    签到 / 旅行客户端
 tools/extract_local.py          凭据导出与本地账本
+tools/sync_auth.py              网页登录后把最新凭据同步到 Secret
 cmd/wbbalance/main.go           余额查询
 cmd/wbmodel/main.go             多模型重置查询
 .github/workflows/signin.yml    每日签到
