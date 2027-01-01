@@ -12,8 +12,10 @@ CI 端已有「缓存认证失败回退 Secret」逻辑，所以只需要更新 
 """
 
 import argparse
+import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract_local as ex
@@ -21,6 +23,22 @@ import extract_local as ex
 DEFAULT_REPO = "ArkURL/workbuddy-daily-sign"
 DEFAULT_SECRET = "WORKBUDDY_ACCOUNTS"
 TOKEN_FIELDS = ("accessToken", "refreshToken", "accessExpiresAt", "refreshExpiresAt")
+CI_AUTH_CONFIG = os.path.join(os.path.expanduser("~"), ".config",
+                              "workbuddy-daily-sign", "ci-auth-home.json")
+
+
+def ci_auth_config_path():
+    return os.path.join(os.path.expanduser("~"), ".config",
+                        "workbuddy-daily-sign", "ci-auth-home.json")
+
+
+def load_ci_auth_homes():
+    try:
+        with open(ci_auth_config_path(), "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def candidate_auth_files(home):
@@ -48,6 +66,31 @@ def merge_states(entries, states):
     return changed
 
 
+def ci_state_usable(state, now=None):
+    expires = (state or {}).get("refreshExpiresAt")
+    if isinstance(expires, (int, float)) and expires <= (now or time.time()):
+        return False
+    return True
+
+
+def ci_secret_entries(entries, ci_homes, build_state=None, now=None):
+    """对配置了专用 CI HOME 的账号，Secret 使用独立凭据链。"""
+    builder = build_state or ex.build_state
+    secret_entries = [dict(entry) for entry in entries]
+    for entry in secret_entries:
+        ci_home = ci_homes.get(entry.get("name"))
+        if not ci_home:
+            continue
+        try:
+            state = builder(home=ci_home)
+        except SystemExit:
+            continue
+        if not ci_state_usable(state, now):
+            continue
+        entry["state"] = state
+    return secret_entries
+
+
 def sync(home, repo, secret_name, dry_run=False):
     entries = ex.load_store()
     if not entries:
@@ -67,15 +110,22 @@ def sync(home, repo, secret_name, dry_run=False):
         if uid and (uid not in latest or mtime > latest[uid][0]):
             latest[uid] = (mtime, state)
     changed = merge_states(entries, [state for _, state in latest.values()])
-    if not changed:
+    ci_homes = load_ci_auth_homes()
+    secret_entries = ci_secret_entries(entries, ci_homes)
+
+    if not changed and not ci_homes:
         print("凭据没有变化，无需同步")
         return 0
-    print("检测到凭据更新：" + "、".join(changed))
+    if changed:
+        print("检测到凭据更新：" + "、".join(changed))
+    if ci_homes:
+        print("CI 专用凭据：" + "、".join(ci_homes.keys()) + "（Secret 保留独立链）")
     if dry_run:
         print("dry-run：未写入账本和 Secret")
         return 0
-    ex.write_store(entries)
-    ex.push_secret(entries, secret_name, repo)
+    if changed:
+        ex.write_store(entries)
+    ex.push_secret(secret_entries, secret_name, repo)
     return 0
 
 
